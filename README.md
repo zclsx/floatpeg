@@ -53,6 +53,10 @@ FloatPeg lives in the menu bar and has no Dock icon. On first launch it guides y
 
 If macOS still reports a permission as missing after you allow it, restart FloatPeg.
 
+### Why macOS asks about your screen again
+
+Recent versions of macOS show one more dialog when an app starts capturing the screen without the system window picker. FloatPeg needs this to pin windows from a shortcut or a list. Choose **Allow**; the setup guide includes this step. macOS repeats the question about once a month, and FloatPeg cannot turn it off. Clicking a pinned window may not work until you answer.
+
 ## Privacy
 
 FloatPeg makes no network requests and collects no data. Window images stay in memory and are never saved. A small local log at `~/Library/Logs/FloatPeg.log` records events such as pinning and errors.

@@ -4,10 +4,11 @@ import AppKit
 final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let accessibility = Status()
     private let screen = Status()
+    private let confirmation = Status()
     private let setup = NSButton(title: L("onboarding.start"), target: nil, action: nil)
     private let restart = NSButton(title: L("onboarding.restart"), target: nil, action: nil)
     private let hint = GlassWindow.text(L("onboarding.hint"), size: 12, color: .secondaryLabelColor)
-    private let read: @MainActor () -> (accessibility: Bool, screen: Bool)
+    private let read: @MainActor () -> Permissions.Status
     private let request: @MainActor (Permissions.Step, Bool) -> Void
     private var waitingFor: Permissions.Step?
     private var timer: Timer?
@@ -15,7 +16,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private var restartFailed = false
     let window: GlassWindow
 
-    init(read: @escaping @MainActor () -> (accessibility: Bool, screen: Bool) = { (Permissions.accessibility, Permissions.screen) },
+    init(read: @escaping @MainActor () -> Permissions.Status = { Permissions.status },
          request: @escaping @MainActor (Permissions.Step, Bool) -> Void = { Permissions.request($0, reopen: $1) }) {
         self.read = read
         self.request = request
@@ -39,6 +40,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             GlassWindow.text(L("onboarding.body")),
             Self.item("onboarding.accessibility", accessibility),
             Self.item("onboarding.screen", screen),
+            Self.item("onboarding.confirmation", confirmation),
             divider,
             GlassWindow.row(help, setup)
         ])
@@ -52,10 +54,10 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func present() {
         let status = read()
-        guard !status.accessibility || !status.screen else { window.close(); return }
+        guard status.next != nil else { return window.close() }
         finished = false
         restartFailed = false
-        update(accessibility: status.accessibility, screen: status.screen)
+        update(status)
         window.present()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -78,13 +80,12 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         timer = nil
         waitingFor = nil
         finished = true
-        update(accessibility: true, screen: true)
+        update(read())
     }
 
     private func refresh(userInitiated: Bool = false) {
         let status = read()
-        guard !status.accessibility || !status.screen else { return finish() }
-        let next: Permissions.Step = status.accessibility ? .screen : .accessibility
+        guard let next = status.next else { return finish() }
         let previous = waitingFor
         let advance = previous == .accessibility && next == .screen
         if userInitiated || advance {
@@ -92,19 +93,20 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         } else if previous != next {
             waitingFor = nil
         }
-        update(accessibility: status.accessibility, screen: status.screen)
+        update(status)
         if userInitiated || advance { request(next, previous == next) }
     }
 
-    func update(accessibility hasAccessibility: Bool, screen hasScreen: Bool) {
-        accessibility.show(granted: hasAccessibility, current: waitingFor == .accessibility)
-        screen.show(granted: hasScreen, current: waitingFor == .screen)
+    func update(_ status: Permissions.Status) {
+        accessibility.show(granted: status.accessibility, current: waitingFor == .accessibility)
+        screen.show(granted: status.screen, current: waitingFor == .screen)
+        confirmation.show(granted: status.screen && status.confirmed, current: waitingFor == .confirmation, prompt: "onboarding.confirm")
         restart.isHidden = waitingFor != .screen
         if finished {
             setup.title = L("onboarding.finish")
             hint.stringValue = L("onboarding.ready", Settings.pinShortcut.label)
         } else {
-            setup.title = L(waitingFor == nil ? "onboarding.start" : "onboarding.reopen")
+            setup.title = L(status.next == .confirmation ? "onboarding.continue" : waitingFor == nil ? "onboarding.start" : "onboarding.reopen")
             hint.stringValue = L(waitingFor != .screen ? "onboarding.hint" : restartFailed ? "onboarding.restartFailed" : "onboarding.restartHint")
         }
     }
@@ -128,11 +130,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let icon = NSImageView()
         let label = NSTextField(labelWithString: L("onboarding.pending"))
 
-        func show(granted: Bool, current: Bool) {
+        func show(granted: Bool, current: Bool, prompt: String = "onboarding.enable") {
             let symbol = granted ? "checkmark.circle.fill" : current ? "arrow.right.circle.fill" : "circle"
             icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             icon.contentTintColor = granted ? .systemGreen : current ? .controlAccentColor : .tertiaryLabelColor
-            label.stringValue = L(granted ? "onboarding.granted" : current ? "onboarding.enable" : "onboarding.pending")
+            label.stringValue = L(granted ? "onboarding.granted" : current ? prompt : "onboarding.pending")
             label.textColor = granted || current ? .labelColor : .secondaryLabelColor
         }
     }

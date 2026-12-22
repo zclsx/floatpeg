@@ -6,6 +6,13 @@ extension AppDelegate {
     func runTests() {
         let defaults = UserDefaults.standard
         if let folder = defaults.string(forKey: "test-ui") { testInterface(folder) }
+        if defaults.bool(forKey: "test-confirm") {
+            Settings.screenConfirmed = false
+            ScreenConfirmation.request()
+            for delay in [3.0, 8.0] {
+                testTimer(delay) { Log.write("test-confirm after=\(delay) prompting=\(ScreenConfirmation.isPrompting) confirmed=\(Settings.screenConfirmed)") }
+            }
+        }
         let pid = pid_t(defaults.integer(forKey: "test-pin"))
         guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return }
         if defaults.bool(forKey: "test-pick") { return testPick(pid) }
@@ -130,10 +137,13 @@ extension AppDelegate {
             testShortcut()
             settings.window.close()
             onboarding.window.present()
-            onboarding.update(accessibility: true, screen: false)
+            onboarding.update(.init(accessibility: true, screen: true))
             try? await Task.sleep(nanoseconds: 600_000_000)
             await capture(onboarding.window.frame.insetBy(dx: -24, dy: -24), to: "\(folder)/ui-onboarding.png")
             onboarding.window.close()
+            Toast.show(L("mirror.blocked"), in: CGRect(x: 600, y: 600, width: 600, height: 400))
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            await capture(CGRect(x: 700, y: 740, width: 400, height: 120), to: "\(folder)/ui-toast.png")
             Log.write("test-ui done")
         }
     }

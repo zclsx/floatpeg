@@ -4,7 +4,21 @@ import ApplicationServices
 @MainActor
 enum Permissions {
     enum Step {
-        case accessibility, screen
+        case accessibility, screen, confirmation
+    }
+
+    struct Status {
+        var accessibility = false
+        var screen = false
+        var confirmed = false
+
+        var next: Step? {
+            !accessibility ? .accessibility : !screen ? .screen : !confirmed ? .confirmation : nil
+        }
+    }
+
+    static var status: Status {
+        Status(accessibility: accessibility, screen: screen, confirmed: Settings.screenConfirmed)
     }
 
     static var accessibility: Bool { AXIsProcessTrusted() }
@@ -20,6 +34,8 @@ enum Permissions {
         case .screen:
             if !reopen && CGRequestScreenCaptureAccess() { return }
             open("Privacy_ScreenCapture")
+        case .confirmation:
+            ScreenConfirmation.request()
         }
     }
 

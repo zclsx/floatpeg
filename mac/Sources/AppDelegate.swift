@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         updateIcon()
         message = suspendHotKeys(false)
-        if !Permissions.granted { onboarding.present() }
+        if Permissions.status.next != nil { onboarding.present() }
         Log.write("launched accessibility=\(Permissions.accessibility) screen=\(Permissions.screen) hotkeys=\(hotKeys.count)")
         #if TESTING
         runTests()

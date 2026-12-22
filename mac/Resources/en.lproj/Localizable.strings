@@ -27,6 +27,7 @@
 "relaunch.confirm" = "Reopen";
 "common.cancel" = "Cancel";
 "mirror.unpin" = "Unpin";
+"mirror.blocked" = "Respond to the macOS dialog first, then click again.";
 "settings.title" = "FloatPeg Settings";
 "settings.pin" = "Pin Current Window";
 "settings.pick" = "Pick a Window";
@@ -36,11 +37,15 @@
 "settings.reset" = "Restore Default Shortcuts";
 "settings.version" = "Version %@";
 "onboarding.title" = "Set Up FloatPeg";
-"onboarding.body" = "Allow both permissions in System Settings. FloatPeg will guide you through each step.";
+"onboarding.body" = "Complete the steps below. FloatPeg will guide you through each one.";
 "onboarding.accessibility" = "Accessibility";
 "onboarding.accessibilityWhy" = "Switch to, move, and control the pinned window";
 "onboarding.screen" = "Screen & System Audio Recording";
 "onboarding.screenWhy" = "Show the pinned window in real time";
+"onboarding.confirmation" = "Confirm Screen Access";
+"onboarding.confirmationWhy" = "macOS may ask again whether FloatPeg can access your screen. Choose Allow. It asks about once a month.";
+"onboarding.confirm" = "Choose Allow";
+"onboarding.continue" = "Continue";
 "onboarding.start" = "Start Setup";
 "onboarding.finish" = "Done";
 "onboarding.ready" = "All set. Press %@ to pin the current window.";

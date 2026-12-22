@@ -27,6 +27,7 @@
 "relaunch.confirm" = "重新開啟";
 "common.cancel" = "取消";
 "mirror.unpin" = "取消置頂";
+"mirror.blocked" = "請先處理 macOS 的確認對話框，再點一次。";
 "settings.title" = "FloatPeg 設定";
 "settings.pin" = "置頂目前視窗";
 "settings.pick" = "用滑鼠點選視窗";
@@ -36,11 +37,15 @@
 "settings.reset" = "還原預設快捷鍵";
 "settings.version" = "版本 %@";
 "onboarding.title" = "設定 FloatPeg";
-"onboarding.body" = "請在「系統設定」中逐項允許以下權限。FloatPeg 會自動引導你到下一步。";
+"onboarding.body" = "請依序完成以下步驟。FloatPeg 會自動引導你到下一步。";
 "onboarding.accessibility" = "輔助使用";
 "onboarding.accessibilityWhy" = "切換、移動和操作置頂的視窗";
 "onboarding.screen" = "螢幕與系統錄音";
 "onboarding.screenWhy" = "即時顯示置頂視窗的畫面";
+"onboarding.confirmation" = "確認畫面存取";
+"onboarding.confirmationWhy" = "macOS 可能會再問一次能否存取螢幕，請按「允許」。之後大約每個月會再確認一次。";
+"onboarding.confirm" = "請按「允許」";
+"onboarding.continue" = "繼續";
 "onboarding.start" = "開始設定";
 "onboarding.finish" = "完成";
 "onboarding.ready" = "設定完成，按 %@ 置頂目前視窗。";

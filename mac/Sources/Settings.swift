@@ -65,6 +65,11 @@ enum Settings {
         set { UserDefaults.standard.set(newValue, forKey: "language") }
     }
 
+    static var screenConfirmed: Bool {
+        get { UserDefaults.standard.bool(forKey: "screenConfirmed") }
+        set { UserDefaults.standard.set(newValue, forKey: "screenConfirmed") }
+    }
+
     static var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
 
     static func setOpensAtLogin(_ on: Bool) throws {

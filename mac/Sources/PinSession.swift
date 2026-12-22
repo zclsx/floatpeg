@@ -126,7 +126,9 @@ final class PinSession {
                 self?.replayClick(at: point, attempts: attempts - 1)
             }
         } else {
-            Log.write("handover timed out")
+            let blocked = ScreenConfirmation.isPrompting
+            Log.write("handover timed out prompting=\(blocked)")
+            if blocked { Toast.show(L("mirror.blocked"), in: panel.frame) }
         }
     }
 }

@@ -13,7 +13,7 @@ struct OnboardingTests {
     }
 
     static func exerciseGuide() async {
-        var status = (accessibility: false, screen: false)
+        var status = Permissions.Status(confirmed: true)
         var requests: [Permissions.Step] = []
         var retries: [Bool] = []
         let guide = OnboardingWindow(read: { status }, request: { step, reopen in
@@ -64,7 +64,7 @@ struct OnboardingTests {
         guide.present()
         precondition(!window.isVisible && requests.count == 2)
 
-        status = (true, false)
+        status = .init(accessibility: true, screen: false, confirmed: true)
         guide.present()
         precondition(start.title == L("onboarding.start"))
         start.performClick(nil)
@@ -72,7 +72,7 @@ struct OnboardingTests {
         start.performClick(nil)
         precondition(requests.last == .screen && retries == [false, false, false, true])
         window.close()
-        status = (false, true)
+        status = .init(accessibility: false, screen: true, confirmed: true)
         guide.present()
         start.performClick(nil)
         precondition(requests.count == 5 && requests.last == .accessibility)
@@ -81,7 +81,7 @@ struct OnboardingTests {
         precondition(window.isVisible && requests.count == 5 && start.title == L("onboarding.finish"))
         window.close()
 
-        status = (false, false)
+        status = .init(accessibility: false, screen: false, confirmed: true)
         guide.present()
         start.performClick(nil)
         window.close()
@@ -103,6 +103,23 @@ struct OnboardingTests {
         status.screen = true
         await wait()
         precondition(requests.count == 8 && !window.isVisible)
-        print("PASS: idle, sequential grant, no repeated prompt, retry, completion, pre-granted, skip either step, cancellation, reopen, revocation, close while waiting")
+        status = .init(accessibility: true)
+        guide.present()
+        start.performClick(nil)
+        status.screen = true
+        await wait()
+        precondition(requests.count == 9 && start.title == L("onboarding.continue"))
+        await snapshot("confirmation")
+        start.performClick(nil)
+        precondition(requests.count == 10 && requests.last == .confirmation && hasStatus("onboarding.confirm"))
+        await wait()
+        precondition(requests.count == 10 && window.isVisible)
+        status.confirmed = true
+        await wait()
+        precondition(requests.count == 10 && start.title == L("onboarding.finish"))
+        window.close()
+        guide.present()
+        precondition(!window.isVisible)
+        print("PASS: idle, sequential grant, no repeated prompt, retry, completion, pre-granted, skip either step, cancellation, reopen, revocation, close while waiting, screen confirmation")
     }
 }
