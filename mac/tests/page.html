@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>FloatPeg 測試頁</title>
+<style>
+body { font: 24px system-ui; margin: 32px; background: #fff; color: #111 }
+#time { font-size: 72px; font-variant-numeric: tabular-nums }
+input, button { font: inherit; padding: 12px; margin: 12px 0; display: block }
+input { width: 80% }
+</style>
+<div id="time">0.0</div>
+<div>繪製次數：<span id="frames">0</span></div>
+<input id="text" placeholder="在這裡輸入">
+<button id="button">點擊次數：0</button>
+<script>
+let frames = 0, clicks = 0
+const start = performance.now()
+function draw() {
+  document.getElementById('frames').textContent = ++frames
+  document.getElementById('time').textContent = ((performance.now() - start) / 1000).toFixed(1)
+  requestAnimationFrame(draw)
+}
+draw()
+document.getElementById('button').onclick = e => { e.target.textContent = '點擊次數：' + ++clicks }
+</script>
+</html>
