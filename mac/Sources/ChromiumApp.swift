@@ -1,7 +1,9 @@
 import AppKit
 
 struct ChromiumApp {
-    static let flag = "--disable-backgrounding-occluded-windows"
+    private static let flag = "--disable-backgrounding-occluded-windows"
+    private static let featuresPrefix = "--disable-features="
+    private static let pausingFeature = "NotifyCompositorOfWindowOcclusionOnMacOs"
     let app: NSRunningApplication
     let bundleURL: URL
     let arguments: [String]
@@ -13,7 +15,9 @@ struct ChromiumApp {
         arguments = Self.arguments(of: app.processIdentifier)
     }
 
-    var keepsDrawing: Bool { arguments.contains(Self.flag) }
+    var keepsDrawing: Bool {
+        arguments.contains(Self.flag) && Self.disabledFeatures(in: arguments).contains(Self.pausingFeature)
+    }
 
     @MainActor
     func relaunch() async throws -> pid_t {
@@ -23,7 +27,7 @@ struct ChromiumApp {
         }
         guard app.isTerminated else { throw Failure.stillRunning }
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = arguments + [Self.flag]
+        configuration.arguments = Self.keepingDrawing(arguments)
         configuration.createsNewApplicationInstance = true
         let opened = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration)
         Log.write("relaunched pid=\(opened.processIdentifier)")
@@ -49,6 +53,17 @@ struct ChromiumApp {
             name.hasSuffix(".framework") && files.fileExists(
                 atPath: frameworks.appendingPathComponent("\(name)/Resources/chrome_100_percent.pak").path)
         }
+    }
+
+    private static func keepingDrawing(_ arguments: [String]) -> [String] {
+        let features = disabledFeatures(in: arguments).filter { $0 != pausingFeature } + [pausingFeature]
+        let others = arguments.filter { $0 != flag && !$0.hasPrefix(featuresPrefix) }
+        return [flag, featuresPrefix + features.joined(separator: ",")] + others
+    }
+
+    private static func disabledFeatures(in arguments: [String]) -> [String] {
+        guard let value = arguments.last(where: { $0.hasPrefix(featuresPrefix) }) else { return [] }
+        return value.dropFirst(featuresPrefix.count).split(separator: ",").map(String.init)
     }
 
     private static func arguments(of pid: pid_t) -> [String] {

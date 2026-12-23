@@ -66,8 +66,15 @@ enum Settings {
     }
 
     static var screenConfirmed: Bool {
-        get { UserDefaults.standard.bool(forKey: "screenConfirmed") }
-        set { UserDefaults.standard.set(newValue, forKey: "screenConfirmed") }
+        get { confirmedPaths.contains(Bundle.main.bundlePath) }
+        set {
+            let others = confirmedPaths.filter { $0 != Bundle.main.bundlePath }
+            UserDefaults.standard.set(newValue ? others + [Bundle.main.bundlePath] : others, forKey: "screenConfirmedPaths")
+        }
+    }
+
+    private static var confirmedPaths: [String] {
+        UserDefaults.standard.stringArray(forKey: "screenConfirmedPaths") ?? []
     }
 
     static var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }

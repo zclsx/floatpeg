@@ -18,7 +18,7 @@
 "error.capture" = "無法擷取視窗：%@";
 "error.captureMissing" = "找不到可擷取的視窗";
 "error.captureStopped" = "擷取已中斷";
-"error.windowClosed" = "置頂的視窗已關閉";
+"error.windowClosed" = "置頂的視窗已關閉或最小化";
 "error.cannotQuit" = "無法結束 App";
 "error.stillRunning" = "App 沒有結束，已取消重新開啟";
 "error.pickManually" = "App 已重新開啟，請重新選取要置頂的視窗";

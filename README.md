@@ -11,7 +11,7 @@
 Watch a build, a chat, a video, or a second editor without splitting the screen or switching back and forth.
 
 > [!NOTE]
-> FloatPeg is at an early stage (0.3.0). There is no signed download yet, so you need to build it from source.
+> FloatPeg is at an early stage (0.3.1). There is no signed download yet, so you need to build it from source.
 
 ## Features
 
