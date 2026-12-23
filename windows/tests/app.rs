@@ -1,5 +1,6 @@
 #![cfg(windows)]
-use std::process::{Child, Command};
+use std::io::{stderr, Write};
+use std::process::{exit, Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
@@ -32,6 +33,7 @@ fn pump() {
 
 fn wait(what: &str, ready: impl Fn() -> bool) {
     let started = Instant::now();
+    let _ = writeln!(stderr(), "checking: {what}");
     while !ready() {
         assert!(started.elapsed() < Duration::from_secs(10), "{what}");
         pump();
@@ -70,12 +72,17 @@ fn is_topmost(window: HWND) -> bool {
 
 #[test]
 fn the_running_app_pins_opens_its_panels_and_quits() {
+    std::thread::spawn(|| {
+        sleep(Duration::from_secs(60));
+        let _ = writeln!(stderr(), "timed out");
+        exit(1);
+    });
     let mut app = App(Command::new(env!("CARGO_BIN_EXE_FloatPeg")).spawn().unwrap());
     wait("the app did not start", || find(w!("FloatPeg.Main")).is_some());
     let main = find(w!("FloatPeg.Main")).unwrap();
-    let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+    let style = WS_POPUP | WS_VISIBLE;
     let sample = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("Sample"), style, 80, 80, 500, 400, None, None, None, None) }.unwrap();
-    press(&[VK_MENU]);
+    press(&[VK_F24]);
     let _ = unsafe { SetForegroundWindow(sample) };
     wait("the sample is not in front", || unsafe { GetForegroundWindow() } == sample);
     settle();
