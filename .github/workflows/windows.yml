@@ -1,0 +1,27 @@
+name: Windows
+on:
+  push:
+    paths: ["windows/**", "mac/Resources/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", "mac/Resources/**", ".github/workflows/windows.yml"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -- --test-threads=1
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FloatPeg-windows
+          path: |
+            windows/target/release/FloatPeg.exe
+            windows/target/snapshots
