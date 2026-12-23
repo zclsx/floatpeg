@@ -119,5 +119,6 @@ fn the_running_app_pins_opens_its_panels_and_quits() {
     assert!(app.0.try_wait().unwrap().is_none(), "the app crashed");
     send(main, WM_ENDSESSION, 1, 0);
     wait("the app did not quit", || find(w!("FloatPeg.Main")).is_none());
-    assert!(app.0.wait().unwrap().success());
+    let status = app.0.wait().unwrap();
+    assert!(status.success(), "{status}");
 }

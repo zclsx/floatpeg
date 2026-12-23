@@ -132,6 +132,8 @@ pub fn run() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        APP.with(|app| app.borrow_mut().take());
+        surface::release();
     }
 }
 
@@ -306,6 +308,8 @@ impl App {
                 self.tray.add(self.pin.is_some(), &tip);
             }
             Command::Quit => {
+                self.close_menu();
+                self.close_settings();
                 self.unpin(None);
                 self.unregister_hotkeys();
                 self.tray.remove();

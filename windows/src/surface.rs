@@ -35,6 +35,11 @@ pub fn graphics() -> Result<Rc<Graphics>> {
     Ok(created)
 }
 
+pub fn release() {
+    SURFACES.with(|surfaces| surfaces.borrow_mut().clear());
+    GRAPHICS.with(|graphics| graphics.borrow_mut().take());
+}
+
 pub fn register(instance: HINSTANCE) {
     unsafe {
         let class = WNDCLASSEXW {
