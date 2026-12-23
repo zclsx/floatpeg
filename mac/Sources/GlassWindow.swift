@@ -25,6 +25,8 @@ final class GlassWindow: NSWindow {
         contentView = Glass.wrap(stack, radius: 16)
         setContentSize(CGSize(width: width, height: stack.fittingSize.height))
         center()
+        NotificationCenter.default.addObserver(self, selector: #selector(appDeactivated),
+                                               name: NSApplication.didResignActiveNotification, object: nil)
     }
 
     func present() {
@@ -33,6 +35,13 @@ final class GlassWindow: NSWindow {
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
     }
+
+    override func becomeKey() {
+        super.becomeKey()
+        level = .modalPanel
+    }
+
+    @objc private func appDeactivated() { level = .normal }
 
     override func close() {
         super.close()

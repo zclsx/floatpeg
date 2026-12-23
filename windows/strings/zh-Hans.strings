@@ -1,0 +1,6 @@
+"error.windowClosed" = "置顶的窗口已关闭";
+"error.elevated" = "这个窗口以管理员身份运行。请以管理员身份打开 FloatPeg 后再试。";
+"error.notResponding" = "这个窗口没有响应，请稍后再试";
+"settings.login" = "开机时自动启动";
+"tray.welcome" = "FloatPeg 已在通知区域运行。按 %@ 即可置顶当前窗口。";
+"tray.pinned" = "FloatPeg · 正在置顶";

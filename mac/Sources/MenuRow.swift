@@ -8,12 +8,12 @@ final class MenuRow: NSView {
     var hovered = false { didSet { needsDisplay = true } }
 
     init(icon: NSImage?, title: String, detail: String? = nil, trailing: String? = nil, badge: String? = nil,
-         style: Style = .normal, tip: String? = nil, action: @escaping () -> Void) {
+         style: Style = .normal, tip: String? = nil, radius: CGFloat = 12, action: @escaping () -> Void) {
         self.style = style
         self.action = action
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
         toolTip = tip
 

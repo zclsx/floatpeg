@@ -13,7 +13,7 @@ final class ShortcutButton: NSButton {
         bezelStyle = .rounded
         target = self
         action = #selector(begin)
-        widthAnchor.constraint(greaterThanOrEqualToConstant: 130).isActive = true
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
     }
 
     required init?(coder: NSCoder) { nil }

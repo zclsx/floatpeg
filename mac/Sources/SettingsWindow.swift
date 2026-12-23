@@ -6,7 +6,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let pin = ShortcutButton(Settings.pinShortcut)
     private let pick = ShortcutButton(Settings.pickShortcut)
     private let login = NSSwitch()
-    private let language = NSPopUpButton()
+    let language = GlassDropdown(
+        [.init(title: L("settings.system"), value: nil)]
+            + ["zh-Hant", "zh-Hans", "en"].map { .init(title: Settings.languages[$0] ?? $0, value: $0) },
+        selected: Settings.language)
     private let onLanguageChange: () -> Void
     private let status = GlassWindow.text(" ", size: 12, color: .systemOrange)
     let window: GlassWindow
@@ -35,14 +38,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         reset.action = #selector(restoreDefaults)
         login.target = self
         login.action = #selector(toggleLogin)
-        language.addItem(withTitle: L("settings.system"))
-        for code in ["zh-Hant", "zh-Hans", "en"] {
-            language.addItem(withTitle: Settings.languages[code] ?? code)
-            language.lastItem?.representedObject = code
-            if code == Settings.language { language.select(language.lastItem) }
+        language.setAccessibilityLabel(L("settings.language"))
+        language.onSelect = { [weak self] code in
+            Settings.language = code
+            self?.onLanguageChange()
         }
-        language.target = self
-        language.action = #selector(changeLanguage)
         login.setAccessibilityLabel(L("settings.login"))
         for button in [pin, pick] {
             button.onRecording = { [weak self] recording in self?.recordingChanged(recording) }
@@ -83,11 +83,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private func show(_ text: String?) { status.stringValue = text ?? " " }
 
     @objc private func restoreDefaults() { apply(pin: .pin, pick: .pick) }
-
-    @objc private func changeLanguage() {
-        Settings.language = language.selectedItem?.representedObject as? String
-        onLanguageChange()
-    }
 
     @objc private func toggleLogin() {
         do { try Settings.setOpensAtLogin(login.state == .on) } catch { show(error.localizedDescription) }

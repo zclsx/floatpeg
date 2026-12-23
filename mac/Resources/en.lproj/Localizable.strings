@@ -18,7 +18,7 @@
 "error.capture" = "Can’t capture the window: %@";
 "error.captureMissing" = "No window available to capture";
 "error.captureStopped" = "Capture was interrupted";
-"error.windowClosed" = "The pinned window was closed";
+"error.windowClosed" = "The pinned window was closed or minimized";
 "error.cannotQuit" = "Can’t quit the app";
 "error.stillRunning" = "The app is still running, so it was not reopened";
 "error.pickManually" = "The app reopened. Pick a window to pin.";

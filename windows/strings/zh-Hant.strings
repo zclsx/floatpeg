@@ -1,0 +1,6 @@
+"error.windowClosed" = "置頂的視窗已關閉";
+"error.elevated" = "這個視窗以系統管理員身分執行。請用系統管理員身分開啟 FloatPeg 後再試。";
+"error.notResponding" = "這個視窗沒有回應，請稍後再試";
+"settings.login" = "開機時自動啟動";
+"tray.welcome" = "FloatPeg 已在通知區域執行。按 %@ 即可置頂目前視窗。";
+"tray.pinned" = "FloatPeg · 正在置頂";

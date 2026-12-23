@@ -1,0 +1,6 @@
+"error.windowClosed" = "The pinned window was closed";
+"error.elevated" = "This window runs as administrator. Run FloatPeg as administrator to pin it.";
+"error.notResponding" = "This window is not responding. Try again later.";
+"settings.login" = "Start with Windows";
+"tray.welcome" = "FloatPeg is running in the notification area. Press %@ to pin the current window.";
+"tray.pinned" = "FloatPeg · Pinned";

@@ -1,0 +1,111 @@
+use crate::shortcut::Shortcut;
+use crate::strings::Language;
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+};
+
+const ROOT: PCWSTR = w!("Software\\FloatPeg");
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+const DWM: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
+
+pub fn pin_shortcut() -> Shortcut {
+    number(ROOT, w!("PinShortcut")).and_then(Shortcut::unpack).unwrap_or(Shortcut::PIN)
+}
+
+pub fn pick_shortcut() -> Shortcut {
+    number(ROOT, w!("PickShortcut")).and_then(Shortcut::unpack).unwrap_or(Shortcut::PICK)
+}
+
+pub fn set_shortcuts(pin: Shortcut, pick: Shortcut) {
+    set_number(w!("PinShortcut"), pin.pack());
+    set_number(w!("PickShortcut"), pick.pack());
+}
+
+pub fn language() -> Option<Language> {
+    text(ROOT, w!("Language")).and_then(|code| Language::from_code(&code))
+}
+
+pub fn set_language(language: Option<Language>) {
+    match language {
+        Some(language) => {
+            set_text(ROOT, w!("Language"), language.code());
+        }
+        None => unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("Language"));
+        },
+    }
+}
+
+pub fn take_first_run() -> bool {
+    let first = number(ROOT, w!("Welcomed")).is_none();
+    set_number(w!("Welcomed"), 1);
+    first
+}
+
+pub fn opens_at_login() -> bool {
+    text(RUN, w!("FloatPeg")).is_some_and(|command| command == launch_command())
+}
+
+pub fn set_opens_at_login(enabled: bool) {
+    if enabled {
+        set_text(RUN, w!("FloatPeg"), &launch_command());
+    } else {
+        unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("FloatPeg"));
+        }
+    }
+}
+
+pub fn apps_use_dark() -> bool {
+    number(PERSONALIZE, w!("AppsUseLightTheme")) == Some(0)
+}
+
+pub fn taskbar_is_dark() -> bool {
+    number(PERSONALIZE, w!("SystemUsesLightTheme")).unwrap_or(0) == 0
+}
+
+pub fn accent() -> u32 {
+    let value = number(DWM, w!("AccentColor")).unwrap_or(0xFFD47800);
+    (value & 0xFF) << 16 | value & 0xFF00 | value >> 16 & 0xFF
+}
+
+fn launch_command() -> String {
+    let path = std::env::current_exe().unwrap_or_default();
+    format!("\"{}\"", path.display())
+}
+
+fn number(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = 4u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut size))
+            .is_ok()
+            .then_some(value)
+    }
+}
+
+fn set_number(name: PCWSTR, value: u32) {
+    unsafe {
+        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, ROOT, name, REG_DWORD.0, Some((&raw const value).cast()), 4);
+    }
+}
+
+fn text(key: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut buffer = [0u16; 1024];
+    let mut size = size_of_val(&buffer) as u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size))
+            .is_ok()
+            .then(|| crate::wide_to_string(&buffer))
+    }
+}
+
+fn set_text(key: PCWSTR, name: PCWSTR, value: &str) {
+    let value = HSTRING::from(value);
+    let size = (value.len() as u32 + 1) * 2;
+    unsafe {
+        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(value.as_ptr().cast()), size);
+    }
+}

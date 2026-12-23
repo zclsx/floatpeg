@@ -25,6 +25,9 @@ extension AppDelegate {
         pin(target)
         testTimer(1, repeats: true) { [weak self] in self?.session?.logState() }
         if defaults.bool(forKey: "test-mouse") { testMouse() }
+        let clicks = defaults.integer(forKey: "test-clicks")
+        if clicks > 0 { testClicks(clicks) }
+        if defaults.bool(forKey: "test-overlap") { testTimer(2) { [weak self] in self?.testOverlap() } }
         if let folder = defaults.string(forKey: "test-mirror") {
             testTimer(2.5) { [self] in
                 guard let session, let surface = session.surface else { return }
@@ -66,6 +69,45 @@ extension AppDelegate {
             for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { mouse(type, point) }
             try? await Task.sleep(nanoseconds: 700_000_000)
             Log.write("test-mouse click handedOver=\(!session.mirroring)")
+        }
+    }
+
+    private func testClicks(_ count: Int) {
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            for index in 1...count {
+                guard let session else { return }
+                let away = CGPoint(x: session.bounds.minX - 100, y: session.bounds.midY)
+                let x = UserDefaults.standard.double(forKey: "test-x"), y = UserDefaults.standard.double(forKey: "test-y")
+                let center = CGPoint(x: session.bounds.minX + (x > 0 ? x : session.bounds.width / 2),
+                                     y: session.bounds.minY + (y > 0 ? y : session.bounds.height / 2))
+                for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { mouse(type, away) }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                Log.write("test-click \(index) mirrored=\(session.mirroring)")
+                for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { mouse(type, center) }
+                let clicked = Date()
+                while !menuIsOpen(session.target.pid), Date().timeIntervalSince(clicked) < 3 {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
+                let elapsed = Int(Date().timeIntervalSince(clicked) * 1000)
+                Log.write("test-click \(index) menuOpened=\(menuIsOpen(session.target.pid)) ms=\(elapsed)")
+                if let folder = UserDefaults.standard.string(forKey: "test-shots") {
+                    await capture(ScreenSpace.flip(session.bounds), to: "\(folder)/click-\(index).png")
+                }
+                for down in [true, false] {
+                    CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
+                }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            Log.write("test-click done")
+        }
+    }
+
+    private func menuIsOpen(_ pid: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == pid
+                && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
         }
     }
 
@@ -135,6 +177,7 @@ extension AppDelegate {
             try? await Task.sleep(nanoseconds: 600_000_000)
             await capture(settings.window.frame.insetBy(dx: -24, dy: -24), to: "\(folder)/ui-settings.png")
             testShortcut()
+            await testLanguage(folder)
             settings.window.close()
             onboarding.window.present()
             onboarding.update(.init(accessibility: true, screen: true))
@@ -146,6 +189,39 @@ extension AppDelegate {
             await capture(CGRect(x: 700, y: 740, width: 400, height: 120), to: "\(folder)/ui-toast.png")
             Log.write("test-ui done")
         }
+    }
+
+    func testOverlap() {
+        settings.present()
+        testTimer(1.5) { [self] in
+            guard let session else { return }
+            let window = settings.window
+            Log.write("test-overlap settings=\(window.level.rawValue) mirror=\(session.panel.level.rawValue) mirroring=\(session.mirroring) overlaps=\(window.frame.intersects(session.panel.frame)) front=\(NSWindow.windowNumber(at: CGPoint(x: window.frame.midX, y: window.frame.midY), belowWindowWithWindowNumber: 0) == window.windowNumber)")
+            window.close()
+        }
+    }
+
+    private func testLanguage(_ folder: String) async {
+        let original = Settings.language
+        settings.language.performClick(nil)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        await capture(settings.window.frame.insetBy(dx: -24, dy: -110), to: "\(folder)/ui-language.png")
+        let level = settings.window.level.rawValue
+        key(53, in: settings.language.panel)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let escaped = !settings.language.panel.isVisible && settings.window.isKeyWindow
+        settings.language.performClick(nil)
+        settings.window.makeKey()
+        let dismissed = !settings.language.panel.isVisible
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        settings.language.performClick(nil)
+        for _ in 0..<4 { key(125, in: settings.language.panel) }
+        key(36, in: settings.language.panel)
+        let changed = Settings.language == "en" && settings.language.title == "English" && settings.window.isVisible
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        await capture(settings.window.frame.insetBy(dx: -24, dy: -24), to: "\(folder)/ui-language-changed.png")
+        settings.language.onSelect?(original)
+        Log.write("test-ui language level=\(level) escaped=\(escaped) dismissedOutside=\(dismissed) changed=\(changed) restored=\(Settings.language == original)")
     }
 
     private func testShortcut() {
@@ -205,17 +281,15 @@ extension PinSession {
     private static var lastHash = 0
 
     func testScroll() {
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -300, wheel2: 0, wheel3: 0) else { return }
-        event.location = CGPoint(x: bounds.midX, y: bounds.midY)
-        for sign in [Int64(-1), 1] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + (sign < 0 ? 0 : 1.5)) { [self] in
+        Task {
+            for index in 0..<11 {
+                let amount: Int32 = index < 6 ? 148 : -148
                 let before = surface?.contentHash
-                let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(sign * 300), wheel2: 0, wheel3: 0)
-                wheel?.location = event.location
+                let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: amount, wheel2: 0, wheel3: 0)
+                wheel?.location = CGPoint(x: bounds.midX, y: bounds.midY)
                 wheel?.post(tap: .cghidEventTap)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
-                    Log.write("test-scroll sign=\(sign) moved=\(surface?.contentHash != before)")
-                }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                Log.write("test-scroll \(index) amount=\(amount) moved=\(surface?.contentHash != before) mirroring=\(mirroring)")
             }
         }
     }

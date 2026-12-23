@@ -18,7 +18,7 @@
 "error.capture" = "无法捕获窗口：%@";
 "error.captureMissing" = "找不到可捕获的窗口";
 "error.captureStopped" = "捕获已中断";
-"error.windowClosed" = "置顶的窗口已关闭";
+"error.windowClosed" = "置顶的窗口已关闭或最小化";
 "error.cannotQuit" = "无法退出 App";
 "error.stillRunning" = "App 没有退出，已取消重新打开";
 "error.pickManually" = "App 已重新打开，请重新选择要置顶的窗口";
