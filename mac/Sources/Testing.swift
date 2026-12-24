@@ -16,6 +16,7 @@ extension AppDelegate {
         let pid = pid_t(defaults.integer(forKey: "test-pin"))
         guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return }
         if defaults.bool(forKey: "test-pick") { return testPick(pid) }
+        if let folder = defaults.string(forKey: "test-video") { Task { await testVideo(pid, folder: folder) }; return }
         if defaults.bool(forKey: "test-relaunch") {
             guard let chromium = ChromiumApp(app) else { return Log.write("test-relaunch not chromium") }
             return relaunch(chromium)
@@ -23,26 +24,26 @@ extension AppDelegate {
         guard let window = WindowInfo.visible().first(where: { $0.pid == pid }),
               let target = TargetWindow.find(window) else { return Log.write("test-pin no window") }
         pin(target)
-        testTimer(1, repeats: true) { [weak self] in self?.session?.logState() }
+        testTimer(1, repeats: true) { [weak self] in (self?.session as? PinSession)?.logState() }
         if defaults.bool(forKey: "test-mouse") { testMouse() }
         let clicks = defaults.integer(forKey: "test-clicks")
         if clicks > 0 { testClicks(clicks) }
         if defaults.bool(forKey: "test-overlap") { testTimer(2) { [weak self] in self?.testOverlap() } }
         if let folder = defaults.string(forKey: "test-mirror") {
             testTimer(2.5) { [self] in
-                guard let session, let surface = session.surface else { return }
+                guard let session = session as? PinSession, let surface = session.surface else { return }
                 let frame = session.panel.frame, radius = surface.cornerRadius(pointWidth: frame.width)
                 BorderPanel.flash(around: frame, cornerRadius: radius)
                 Task { await capture(frame.insetBy(dx: -30, dy: -30), to: "\(folder)/ui-flash.png"); Log.write("test-flash radius=\(radius)") }
             }
             testTimer(4) { [self] in
-                guard let frame = session?.panel.frame else { return }
+                guard let frame = (session as? PinSession)?.panel.frame else { return }
                 Task { await capture(frame.insetBy(dx: -30, dy: -30), to: "\(folder)/ui-mirror.png"); Log.write("test-mirror done") }
             }
         }
         if defaults.bool(forKey: "test-dialog") { testTimer(4) { [weak self] in self?.testDialog() } }
         if defaults.bool(forKey: "test-input") {
-            testTimer(5) { [weak self] in self?.session?.testScroll() }
+            testTimer(5) { [weak self] in (self?.session as? PinSession)?.testScroll() }
         }
     }
 
@@ -51,7 +52,7 @@ extension AppDelegate {
             try? await Task.sleep(nanoseconds: 4_900_000_000)
             let moves: [(CGFloat, CGFloat)] = [(320, 0), (0, 360), (-384, -288), (336, 252), (-272, -100)]
             for (index, steps) in [144, 24, 24, 24, 24, 24].enumerated() {
-                guard let session else { return Log.write("test-mouse no session") }
+                guard let session = session as? PinSession else { return Log.write("test-mouse no session") }
                 let panel: MirrorPanel = session.panel, move = moves[index % moves.count], window = CGWindowID(panel.windowNumber)
                 let start = CGPoint(x: session.bounds.midX, y: session.bounds.minY + 14), origin = session.bounds.origin
                 mouse(.mouseMoved, start)
@@ -64,7 +65,7 @@ extension AppDelegate {
                 let error = hypot(real.x - origin.x - move.0, real.y - origin.y - move.1)
                 Log.write("test-mouse steps=\(steps) ms=\(elapsed) mirroredBefore=\(mirrored) peakLag=\(Int(peak)) landingError=\(Int(error)) panelOffset=\(Int(hypot(real.x - shown.x, real.y - shown.y))) front=\(frontApp) mirroring=\(session.mirroring)")
             }
-            guard let session else { return }
+            guard let session = session as? PinSession else { return }
             let point = CGPoint(x: session.bounds.midX, y: session.bounds.midY)
             for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { mouse(type, point) }
             try? await Task.sleep(nanoseconds: 700_000_000)
@@ -76,7 +77,7 @@ extension AppDelegate {
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             for index in 1...count {
-                guard let session else { return }
+                guard let session = session as? PinSession else { return }
                 let away = CGPoint(x: session.bounds.minX - 100, y: session.bounds.midY)
                 let x = UserDefaults.standard.double(forKey: "test-x"), y = UserDefaults.standard.double(forKey: "test-y")
                 let center = CGPoint(x: session.bounds.minX + (x > 0 ? x : session.bounds.width / 2),
@@ -194,7 +195,7 @@ extension AppDelegate {
     func testOverlap() {
         settings.present()
         testTimer(1.5) { [self] in
-            guard let session else { return }
+            guard let session = session as? PinSession else { return }
             let window = settings.window
             Log.write("test-overlap settings=\(window.level.rawValue) mirror=\(session.panel.level.rawValue) mirroring=\(session.mirroring) overlaps=\(window.frame.intersects(session.panel.frame)) front=\(NSWindow.windowNumber(at: CGPoint(x: window.frame.midX, y: window.frame.midY), belowWindowWithWindowNumber: 0) == window.windowNumber)")
             window.close()
@@ -244,7 +245,7 @@ extension AppDelegate {
                          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
     }
 
-    private func capture(_ frame: CGRect, to path: String) async {
+    func capture(_ frame: CGRect, to path: String) async {
         guard let content = try? await SCShareableContent.current,
               let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
         let configuration = SCStreamConfiguration()
@@ -314,7 +315,7 @@ extension TargetWindow {
     }
 }
 
-private extension IOSurface {
+extension IOSurface {
     var contentHash: Int {
         lock(options: .readOnly, seed: nil)
         defer { unlock(options: .readOnly, seed: nil) }

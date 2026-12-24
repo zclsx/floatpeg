@@ -25,13 +25,15 @@ struct TargetWindow {
                             appElement: appElement, element: window)
     }
 
-    static func find(_ info: WindowInfo) -> TargetWindow? {
-        let appElement = makeAppElement(info.pid)
+    static func find(_ info: WindowInfo) -> TargetWindow? { find(id: info.id, pid: info.pid, appName: info.appName) }
+
+    static func find(id: CGWindowID, pid: pid_t, appName: String) -> TargetWindow? {
+        let appElement = makeAppElement(pid)
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
         guard let windows = value as? [AXUIElement],
-              let window = windows.first(where: { windowID(of: $0) == info.id }) else { return nil }
-        return TargetWindow(id: info.id, pid: info.pid, appName: info.appName, appElement: appElement, element: window)
+              let window = windows.first(where: { windowID(of: $0) == id }) else { return nil }
+        return TargetWindow(id: id, pid: pid, appName: appName, appElement: appElement, element: window)
     }
 
     var bounds: CGRect? { ScreenSpace.bounds(of: id) }

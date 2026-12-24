@@ -2,6 +2,7 @@ import AppKit
 
 struct ChromiumApp {
     private static let flag = "--disable-backgrounding-occluded-windows"
+    private static let restoreFlag = "--restore-last-session"
     private static let featuresPrefix = "--disable-features="
     private static let pausingFeature = "NotifyCompositorOfWindowOcclusionOnMacOs"
     let app: NSRunningApplication
@@ -57,8 +58,8 @@ struct ChromiumApp {
 
     private static func keepingDrawing(_ arguments: [String]) -> [String] {
         let features = disabledFeatures(in: arguments).filter { $0 != pausingFeature } + [pausingFeature]
-        let others = arguments.filter { $0 != flag && !$0.hasPrefix(featuresPrefix) }
-        return [flag, featuresPrefix + features.joined(separator: ",")] + others
+        let others = arguments.filter { $0 != flag && $0 != restoreFlag && !$0.hasPrefix(featuresPrefix) }
+        return [flag, restoreFlag, featuresPrefix + features.joined(separator: ",")] + others
     }
 
     private static func disabledFeatures(in arguments: [String]) -> [String] {

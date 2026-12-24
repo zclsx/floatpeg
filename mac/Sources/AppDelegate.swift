@@ -6,7 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeys: [HotKey] = []
     private(set) var picker: WindowPicker?
     private(set) var menu: StatusMenu!
-    private(set) var session: PinSession?
+    private(set) var session: (any Session)?
     private(set) lazy var settings = makeSettings()
     private(set) lazy var onboarding = OnboardingWindow()
     private var message: String?
@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu = StatusMenu(actions: .init(
             toggle: { [weak self] in self?.toggle() },
             pick: { [weak self] in self?.startPicking() },
-            unpin: { [weak self] in self?.session?.end() },
+            unpin: { [weak self] in self?.session?.end(nil) },
             relaunch: { [weak self] in self?.confirmRelaunch() },
             openPermissions: { [weak self] in self?.onboarding.present() },
             settings: { [weak self] in self?.settings.present() },
@@ -29,10 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         message = suspendHotKeys(false)
         if Permissions.status.next != nil { onboarding.present() }
         Log.write("launched accessibility=\(Permissions.accessibility) screen=\(Permissions.screen) hotkeys=\(hotKeys.count)")
+        HiddenWindow.recover()
         #if TESTING
         runTests()
         #endif
     }
+
+    func applicationWillTerminate(_ notification: Notification) { session?.end(nil) }
 
     @objc private func toggleMenu() {
         menu.toggle(menuState, below: menuAnchor)
@@ -51,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         message = nil
         guard isAuthorized() else { return }
         let target = TargetWindow.focused()
-        if let session, target == nil || target?.id == session.target.id { return session.end() }
+        if let session, target == nil || target?.id == session.target.id { return session.end(nil) }
         guard let target else { return fail(L("error.noWindow")) }
         pin(target)
     }
@@ -59,9 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func startPicking() {
         if let picker { return picker.cancel() }
         guard isAuthorized() else { return }
-        let picker = WindowPicker(pinned: session?.target.id) { [weak self] window in
+        let picker = WindowPicker(pinned: session?.target.id) { [weak self] window, video in
             self?.picker = nil
-            if let window { self?.select(window) }
+            if let window { self?.select(window, video: video) }
         }
         self.picker = picker
         picker.start()
@@ -95,12 +98,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return error
     }
 
-    private func select(_ window: WindowInfo) {
+    private func select(_ window: WindowInfo, video: WebVideo? = nil) {
         message = nil
-        if window.id == session?.target.id { session?.end(); return }
+        if video == nil, window.id == session?.target.id { session?.end(nil); return }
         guard isAuthorized() else { return }
         guard let target = TargetWindow.find(window) else { return fail(L("error.cannotPin")) }
-        pin(target)
+        pin(target, video: video)
     }
 
     private func isAuthorized() -> Bool {
@@ -108,14 +111,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return Permissions.granted
     }
 
-    func pin(_ target: TargetWindow) {
-        session?.end()
-        Log.write("pin window=\(target.id)")
-        let session = PinSession(target: target) { [weak self] message in
+    func pin(_ target: TargetWindow, video: WebVideo? = nil) {
+        session?.end(nil)
+        Log.write("pin window=\(target.id) video=\(video != nil)")
+        let onEnd: (String?) -> Void = { [weak self] message in
             self?.session = nil
             self?.message = message
             self?.updateIcon()
         }
+        let session: any Session = video.flatMap { VideoSession(target: target, video: $0, onEnd: onEnd) }
+            ?? PinSession(target: target, onEnd: onEnd)
         self.session = session
         session.start()
         updateIcon()
@@ -150,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func relaunch(_ chromium: ChromiumApp) {
-        session?.end()
+        session?.end(nil)
         Task {
             do {
                 let pid = try await chromium.relaunch()

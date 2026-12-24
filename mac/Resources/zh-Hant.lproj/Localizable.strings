@@ -26,6 +26,7 @@
 "relaunch.body" = "%1$@ 將結束並重新開啟。終端機作業和執行中的工作會中斷。請先儲存工作進度。\n\n%2$@";
 "relaunch.confirm" = "重新開啟";
 "common.cancel" = "取消";
+"video.loading" = "載入中…";
 "mirror.unpin" = "取消置頂";
 "mirror.blocked" = "請先處理 macOS 的確認對話框，再點一次。";
 "settings.title" = "FloatPeg 設定";

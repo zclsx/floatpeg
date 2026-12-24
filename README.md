@@ -16,11 +16,12 @@ Watch a build, a chat, a video, or a second editor without splitting the screen 
 ## Features
 
 - **Three ways to pin**: a shortcut for the current window, a list in the menu bar, or point and click
+- **Float just the video**: point at a video in Chrome and only the video stays on screen, in the same place and at the same size
 - **Scroll in place**: scroll the pinned window without leaving the app you are using
 - **Click to use it**: the real window comes forward, then floats again when you switch away
 - **Drag to move**: drag the pinned window by its title bar
 - **Works over full-screen apps**
-- **Keeps Chromium and Electron apps updating** while they are covered, after reopening them once from FloatPeg
+- **Keeps Chromium and Electron apps updating** while they are covered, after reopening them once from FloatPeg. Chromium browsers restore their tabs
 - **English, Traditional Chinese and Simplified Chinese**
 
 ## Shortcuts
@@ -28,10 +29,20 @@ Watch a build, a chat, a video, or a second editor without splitting the screen 
 | Action | Default |
 |---|---|
 | Pin or unpin the current window | `⌃⌥T` |
-| Point at a window to pin it | `⌃⌥P` |
+| Point at a window or video to pin it | `⌃⌥P` |
+| Pin the whole window instead of the video | Hold `⌥` while clicking |
 | Cancel pointing | `Esc` or right-click |
 
 You can change the two pin shortcuts in Settings.
+
+## Floating a video
+
+1. Press `⌃⌥P`, point at the video until only the video is outlined, and click. The browser window moves out of view and the video stays where it was.
+2. Drag the video to move it, or drag its bottom-right corner to resize it.
+3. Click the video to bring the browser back. It hides again when you switch to another app.
+4. Move the pointer over the video and click the blue pin button to stop.
+
+If FloatPeg quits unexpectedly while the browser is hidden, open it again and the window returns to its place.
 
 ## Install
 
@@ -69,6 +80,8 @@ macOS has no public way to keep another app’s window on top. FloatPeg shows a 
 
 - One window can be pinned at a time
 - Protected video may appear black
+- Floating a video has been tested with YouTube in Chrome. The browser window is parked past the edge of the screen, so a thin line may show in the corner
+- The floating video slides away for a moment while macOS enters or leaves full screen
 - Minimized windows and windows on other desktops are not listed
 - Chromium and Electron apps need the reopen step again after you restart them yourself
 - FloatPeg uses a private macOS API, so it cannot be offered on the Mac App Store

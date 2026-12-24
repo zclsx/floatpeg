@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class PinSession {
+final class PinSession: Session {
     let target: TargetWindow
     private let onEnd: (String?) -> Void
     private let capture = WindowCapture()

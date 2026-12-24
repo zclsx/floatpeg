@@ -12,6 +12,17 @@ enum ScreenSpace {
         return CGRect(dictionaryRepresentation: raw)
     }
 
+    static func topWindow(of pid: pid_t, at point: CGPoint) -> CGWindowID? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        let top = list.first { info in
+            guard info[kCGWindowOwnerPID as String] as? pid_t == pid, info[kCGWindowLayer as String] as? Int == 0,
+                  let raw = info[kCGWindowBounds as String] as? NSDictionary else { return false }
+            return CGRect(dictionaryRepresentation: raw)?.contains(point) ?? false
+        }
+        return top?[kCGWindowNumber as String] as? CGWindowID
+    }
+
     static var mouse: CGPoint {
         flip(CGRect(origin: NSEvent.mouseLocation, size: .zero)).origin
     }

@@ -8,10 +8,17 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var scale: CGFloat = 2
     private let queue = DispatchQueue(label: "floatpeg.capture", qos: .userInteractive)
 
+    private static func find(_ windowID: CGWindowID) async throws -> SCWindow? {
+        for onScreenOnly in [true, false] {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: onScreenOnly)
+            if let window = content.windows.first(where: { $0.windowID == windowID }) { return window }
+        }
+        return nil
+    }
+
     @MainActor
     func start(windowID: CGWindowID) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+        guard let window = try await Self.find(windowID) else {
             throw NSError(domain: "FloatPeg", code: 1, userInfo: [NSLocalizedDescriptionKey: L("error.captureMissing")])
         }
         let filter = SCContentFilter(desktopIndependentWindow: window)

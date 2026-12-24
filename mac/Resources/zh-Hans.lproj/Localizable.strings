@@ -26,6 +26,7 @@
 "relaunch.body" = "%1$@ 将退出并重新打开。终端会话和正在运行的任务会中断。请先保存工作进度。\n\n%2$@";
 "relaunch.confirm" = "重新打开";
 "common.cancel" = "取消";
+"video.loading" = "载入中…";
 "mirror.unpin" = "取消置顶";
 "mirror.blocked" = "请先处理 macOS 的确认对话框，再点一次。";
 "settings.title" = "FloatPeg 设置";
