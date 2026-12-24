@@ -90,19 +90,21 @@ final class VideoPanel: NSPanel {
 
 final class VideoView: NSView {
     private static let smallestWidth: CGFloat = 200
-    private static let gripSize: CGFloat = 24
+    private static let gripReach: CGFloat = 46
     private static let controlsHeight: CGFloat = 0.16
     private static let keys: Set<UInt16> = [38, 40, 37, 46, 49, 123, 124]
     private weak var actions: VideoPanelDelegate?
     private let picture: CALayer
-    private lazy var buttons = GlassBar.make([
-        GlassButton("Unpin", "mirror.unpin", size: CGSize(width: 36, height: 32), target: self, action: #selector(close)),
-        GlassButton("Return", "video.return", size: CGSize(width: 36, height: 32), target: self, action: #selector(comeBack))
-    ], height: 32)
-    private let grip = GlassBar.grip(size: gripSize)
-    private var press: (mouse: CGPoint, frame: CGRect, part: Part)?
+    private var look = ControlLook.current
+    private var buttons: ControlPlate?
+    private var grip: ControlPlate?
+    private var gripGlyph: ControlGlyph?
+    private var press: (event: NSEvent, mouse: CGPoint, frame: CGRect, part: Part)?
+    private let drag = WindowDrag()
+    private var resizing: CADisplayLink?
+    private var nextFrame: CGRect?
     private var moved = false
-    var isPressed: Bool { press != nil }
+    var isPressed: Bool { press != nil || drag.isActive }
     private enum Part { case picture, controls, corner }
 
     init(actions: VideoPanelDelegate, picture: CALayer) {
@@ -117,16 +119,7 @@ final class VideoView: NSView {
         layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
         picture.contentsGravity = .resizeAspect
         layer?.addSublayer(picture)
-        for control in [buttons, grip] {
-            control.isHidden = true
-            addSubview(control)
-        }
-        NSLayoutConstraint.activate([
-            buttons.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            buttons.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            grip.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            grip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
-        ])
+        buildControls()
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
 
@@ -147,16 +140,19 @@ final class VideoView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        return hit is NSButton || hit == nil ? hit : self
+        return hit == nil || (hit is NSButton && buttons?.isShown == true) ? hit : self
     }
     override func mouseEntered(with event: NSEvent) {
         showControls(true)
         send(.leftMouseDragged, event)
     }
 
-    override func mouseMoved(with event: NSEvent) { send(.leftMouseDragged, event) }
+    override func mouseMoved(with event: NSEvent) {
+        gripGlyph?.isHovered = part(at: event.locationInWindow) == .corner
+        send(.leftMouseDragged, event)
+    }
 
-    override func mouseExited(with event: NSEvent) { if press == nil { leave() } }
+    override func mouseExited(with event: NSEvent) { if !isPressed { leave() } }
 
     override func keyDown(with event: NSEvent) { if Self.keys.contains(event.keyCode) { actions?.videoKey(event) } }
     override func keyUp(with event: NSEvent) { if Self.keys.contains(event.keyCode) { actions?.videoKey(event) } }
@@ -167,7 +163,30 @@ final class VideoView: NSView {
     }
 
     private func showControls(_ on: Bool) {
-        for control in [buttons, grip] { if on { GlassBar.reveal(control) } else { control.isHidden = true } }
+        if on, look != .current { buildControls() }
+        for plate in [buttons, grip] { plate?.show(on) }
+        if !on { gripGlyph?.isHovered = false }
+    }
+
+    private func buildControls() {
+        look = .current
+        for plate in [buttons, grip] { plate?.removeFromSuperview() }
+        let pair = ControlPlate([
+            ControlButton("VideoUnpin", "mirror.unpin", look: look, target: self, action: #selector(close)),
+            ControlButton("VideoReturn", "video.return", look: look, target: self, action: #selector(comeBack))
+        ], size: CGSize(width: ControlButton.size.width * 2, height: ControlButton.size.height), look: look)
+        pair.attach(to: self, top: 8)
+        let glyph = ControlGlyph("VideoGrip", inset: CGSize(width: 2.5, height: 2.5), look: look)
+        let corner = ControlPlate([glyph], size: CGSize(width: 30, height: 30), look: look)
+        corner.toolTip = L("video.resize")
+        corner.attach(to: self, top: 10)
+        NSLayoutConstraint.activate([
+            pair.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            corner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
+        ])
+        buttons = pair
+        grip = corner
+        gripGlyph = glyph
     }
 
     private func send(_ type: CGEventType, _ event: NSEvent) {
@@ -176,16 +195,16 @@ final class VideoView: NSView {
     }
 
     private func part(at point: CGPoint) -> Part {
-        let reach = Self.gripSize + 12
-        if point.x > bounds.maxX - reach, point.y > bounds.maxY - reach { return .corner }
+        if point.x > bounds.maxX - Self.gripReach, point.y > bounds.maxY - Self.gripReach { return .corner }
         return point.y < bounds.height * Self.controlsHeight ? .controls : .picture
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
+        guard let window, !drag.isActive else { return }
         let part = part(at: event.locationInWindow)
-        press = (window.convertPoint(toScreen: event.locationInWindow), window.frame, part)
+        press = (event, window.convertPoint(toScreen: event.locationInWindow), window.frame, part)
         moved = false
+        gripGlyph?.isPressed = part == .corner
         window.makeKey()
         if part == .controls { send(.leftMouseDown, event) }
     }
@@ -199,20 +218,43 @@ final class VideoView: NSView {
         moved = true
         window.adjusted = true
         guard press.part == .corner else {
-            return window.setFrameOrigin(CGPoint(x: press.frame.minX + move.x, y: press.frame.minY + move.y))
+            self.press = nil
+            return drag.begin(window, with: press.event) { [weak self] _ in self?.leaveIfOutside() }
         }
         let ratio = window.ratio
         let largest = window.screen?.visibleFrame.width ?? .greatestFiniteMagnitude
         let width = min(largest, max(Self.smallestWidth, press.frame.width + max(move.x, move.y / ratio))).rounded()
-        window.setFrame(CGRect(x: press.frame.minX, y: press.frame.minY, width: width, height: (width * ratio).rounded()), display: true)
+        nextFrame = CGRect(x: press.frame.minX, y: press.frame.minY, width: width, height: (width * ratio).rounded())
+        guard resizing == nil else { return }
+        resizing = displayLink(target: self, selector: #selector(applyFrame))
+        resizing?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func applyFrame() {
+        guard let nextFrame else { return }
+        self.nextFrame = nil
+        window?.setFrame(nextFrame, display: false)
+    }
+
+    private func finishResizing() {
+        applyFrame()
+        resizing?.invalidate()
+        resizing = nil
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let press else { return }
         self.press = nil
+        finishResizing()
+        gripGlyph?.isPressed = false
         if press.part == .picture, !moved { send(.leftMouseDown, event) }
         if press.part == .controls || (press.part == .picture && !moved) { send(.leftMouseUp, event) }
-        if !bounds.contains(convert(event.locationInWindow, from: nil)) { leave() }
+        leaveIfOutside()
+    }
+
+    private func leaveIfOutside() {
+        guard let window, !bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
+        leave()
     }
 
     override func scrollWheel(with event: NSEvent) {}

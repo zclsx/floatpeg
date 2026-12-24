@@ -28,6 +28,7 @@
 "common.cancel" = "取消";
 "video.loading" = "載入中…";
 "video.return" = "回到瀏覽器";
+"video.resize" = "拖動調整大小";
 "mirror.unpin" = "取消置頂";
 "mirror.blocked" = "請先處理 macOS 的確認對話框，再點一次。";
 "settings.title" = "FloatPeg 設定";

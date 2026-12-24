@@ -68,17 +68,19 @@ extension AppDelegate {
         Log.write("vt fullscreen window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")")
         if let bounds = target.bounds, HiddenWindow.fillsScreen(bounds) { await press(53); await wait(2.5) }
         Log.write("vt after-fullscreen window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false)")
+        mark("grip-tip"); mouse(.mouseMoved, at(0.96, 0.08)); await wait(3)
+        await capture(panel.frame.insetBy(dx: -90, dy: -40), to: "\(folder)/c-grip.png")
         let edge = at(0.985, 0.03)
         mark("smallest"); mouse(.mouseMoved, edge); await wait(0.1); mouse(.leftMouseDown, edge); await glide(.leftMouseDragged, edge, CGPoint(x: edge.x - 500, y: edge.y + 280)); mouse(.leftMouseUp, CGPoint(x: edge.x - 500, y: edge.y + 280)); await wait(0.3)
         func inside(_ x: CGFloat, _ y: CGFloat) -> CGPoint { let f = ScreenSpace.flip(panel.frame); return CGPoint(x: f.minX + x, y: f.minY + y) }
-        mouse(.mouseMoved, inside(62, 24)); await wait(0.4)
+        mouse(.mouseMoved, inside(67, 25)); await wait(0.4)
         await capture(panel.frame, to: "\(folder)/c-smallest.png")
         Log.write("vt smallest \(panel.frame)")
-        mark("return-button"); await click(inside(62, 24)); await wait(1)
+        mark("return-button"); await click(inside(67, 25)); await wait(1)
         Log.write("vt returned window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false) frontIsBrowser=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)")
         NSRunningApplication(processIdentifier: work)?.activate(options: []); await wait(2)
         Log.write("vt switched window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false)")
-        mark("unpin-button"); await click(inside(26, 24)); await wait(1)
+        mark("unpin-button"); await click(inside(29, 25)); await wait(1)
         Log.write("vt unpinned=\(session == nil)")
         pin(target)
         NSRunningApplication(processIdentifier: work)?.activate(options: []); await wait(2)
@@ -94,6 +96,56 @@ extension AppDelegate {
         session?.end(nil)
         Log.write("vt closed window=\(target.bounds ?? .zero)")
         Log.write("vt done controls")
+        NSApp.terminate(nil)
+    }
+
+    func testDrag(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+        for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+        guard let video = WebVideo.at(probe, pid: pid) else { return Log.write("vt done no-video") }
+        let work = pid_t(UserDefaults.standard.integer(forKey: "test-work"))
+        for mode in ["video", "window", "resize"] {
+            pin(target, video: mode == "window" ? nil : video)
+            await wait(1)
+            NSRunningApplication(processIdentifier: work)?.activate(options: [])
+            await wait(2)
+            guard let panel: NSPanel = (session as? VideoSession)?.panel ?? (session as? PinSession)?.panel else { return Log.write("vt done no-session") }
+            let frame = ScreenSpace.flip(panel.frame), id = CGWindowID(panel.windowNumber)
+            let start = mode == "resize" ? CGPoint(x: frame.maxX - 20, y: frame.minY + 20) : CGPoint(x: frame.minX + 400, y: frame.minY + (mode == "video" ? 200 : 14))
+            let lags = await Task.detached { () -> [Double] in
+                func post(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+                post(.mouseMoved, start); usleep(300_000); post(.leftMouseDown, start); usleep(50_000)
+                var lags: [Double] = []
+                let began = Date()
+                var next = 0.0
+                while true {
+                    let time = Date().timeIntervalSince(began)
+                    if time > 4 { break }
+                    if time >= next {
+                        next += 1.0 / 120
+                        post(.leftMouseDragged, CGPoint(x: start.x + 250 * (1 - cos(time * 3)), y: start.y + 60 * sin(time * 3)))
+                    }
+                    if time > 0.5, let now = ScreenSpace.bounds(of: id), let mouse = CGEvent(source: nil)?.location {
+                        let across = mouse.x - start.x, up = (start.y - mouse.y) * frame.width / frame.height
+                        lags.append(mode == "resize" ? abs(now.width - frame.width - max(across, up))
+                            : hypot(now.minX - frame.minX - across, now.minY - frame.minY - mouse.y + start.y))
+                    }
+                    usleep(4_000)
+                }
+                post(.leftMouseUp, CGEvent(source: nil)?.location ?? start)
+                return lags.sorted()
+            }.value
+            let jumps = lags.isEmpty ? [0] : [0.5, 0.9, 0.99].map { lags[Int(Double(lags.count - 1) * $0)] }
+            await wait(1)
+            Log.write("vt drag \(mode) samples=\(lags.count) lag50/90/99=\(jumps.map { Int($0) }) max=\(Int(lags.last ?? 0)) moved=\(frame.origin) -> \(ScreenSpace.flip(panel.frame).origin)")
+            session?.end(nil)
+            await wait(1)
+            target.move(to: window.bounds.origin)
+            await wait(0.5)
+        }
+        Log.write("vt done drag")
         NSApp.terminate(nil)
     }
 

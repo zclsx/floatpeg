@@ -57,7 +57,7 @@ final class GlassButton: NSButton {
 @MainActor
 enum GlassBar {
     static func make(_ views: [NSView], height: CGFloat) -> NSView {
-        let row = NSStackView(views: views.enumerated().flatMap { $0 == 0 ? [$1] : [divider(), $1] })
+        let row = NSStackView(views: views)
         row.spacing = 0
         row.wantsLayer = true
         row.layer?.cornerRadius = height / 2
@@ -67,26 +67,6 @@ enum GlassBar {
         glass.translatesAutoresizingMaskIntoConstraints = false
         glass.heightAnchor.constraint(equalToConstant: height).isActive = true
         return glass
-    }
-
-    private static func divider() -> NSView {
-        let line = NSBox()
-        line.boxType = .custom
-        line.borderWidth = 0
-        line.fillColor = .tertiaryLabelColor
-        line.translatesAutoresizingMaskIntoConstraints = false
-        line.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        line.heightAnchor.constraint(equalToConstant: 14).isActive = true
-        return line
-    }
-
-    static func grip(size: CGFloat) -> NSView {
-        let image = NSImageView(image: .template("Grip"))
-        image.contentTintColor = .labelColor
-        image.translatesAutoresizingMaskIntoConstraints = false
-        image.widthAnchor.constraint(equalToConstant: size).isActive = true
-        image.heightAnchor.constraint(equalToConstant: size).isActive = true
-        return make([image], height: size)
     }
 
     static func reveal(_ view: NSView) {

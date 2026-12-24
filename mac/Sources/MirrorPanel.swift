@@ -53,9 +53,7 @@ private final class MirrorView: NSView {
         GlassButton("Unpin", "mirror.unpin", size: CGSize(width: 70, height: 26), target: self, action: #selector(unpin))
     ], height: 26)
     private var press: NSEvent?
-    private var dragTimer: Timer?
-    private var restingOrigin: CGPoint?
-    private var restingTicks = 0
+    private let drag = WindowDrag()
     private let titleBarHeight: CGFloat = 36
 
     override init(frame: NSRect) {
@@ -93,35 +91,17 @@ private final class MirrorView: NSView {
     override func mouseDown(with event: NSEvent) { press = event }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let press, let window, dragTimer == nil, isInTitleBar(press) else { return }
+        guard let press, let window, !drag.isActive, isInTitleBar(press) else { return }
         let start = press.locationInWindow, point = event.locationInWindow
         guard hypot(point.x - start.x, point.y - start.y) > 4 else { return }
         self.press = nil
-        restingOrigin = nil
-        restingTicks = 0
         actions?.mirrorDragBegan()
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackDrag() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        dragTimer = timer
-        window.performDrag(with: press)
+        drag.begin(window, with: press) { [weak self] in self?.actions?.mirrorDragEnded(at: $0) }
     }
 
     override func mouseUp(with event: NSEvent) {
         if press != nil { actions?.mirrorClicked(at: ScreenSpace.mouse) }
         press = nil
-    }
-
-    private func trackDrag() {
-        guard NSEvent.pressedMouseButtons & 1 == 0, let window else { return }
-        let origin = ScreenSpace.bounds(of: CGWindowID(window.windowNumber))?.origin ?? ScreenSpace.flip(window.frame).origin
-        restingTicks = origin == restingOrigin ? restingTicks + 1 : 0
-        restingOrigin = origin
-        guard restingTicks >= 3 else { return }
-        dragTimer?.invalidate()
-        dragTimer = nil
-        actions?.mirrorDragEnded(at: origin)
     }
 
     override func scrollWheel(with event: NSEvent) {
