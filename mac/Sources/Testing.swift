@@ -16,6 +16,7 @@ extension AppDelegate {
         let pid = pid_t(defaults.integer(forKey: "test-pin"))
         guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return }
         if defaults.bool(forKey: "test-pick") { return testPick(pid) }
+        if let folder = defaults.string(forKey: "test-controls") { Task { await testControls(pid, folder: folder) }; return }
         if let folder = defaults.string(forKey: "test-video") { Task { await testVideo(pid, folder: folder) }; return }
         if defaults.bool(forKey: "test-relaunch") {
             guard let chromium = ChromiumApp(app) else { return Log.write("test-relaunch not chromium") }

@@ -38,9 +38,10 @@ You can change the two pin shortcuts in Settings.
 ## Floating a video
 
 1. Press `⌃⌥P`, point at the video until only the video is outlined, and click. The browser window moves out of view and the video stays where it was.
-2. Drag the video to move it, or drag its bottom-right corner to resize it.
-3. Click the video to bring the browser back. It hides again when you switch to another app.
-4. Move the pointer over the video and click the blue pin button to stop.
+2. Use the player as usual: click to play or pause, and use the progress bar and buttons at the bottom.
+3. After clicking the video, `←`, `→`, `Space`, `J`, `K`, `L` and `M` control it while the pointer stays over it. Move the pointer away to type in your other app again.
+4. Drag the picture to move it, or drag its top-right corner to resize it.
+5. Move the pointer over the video for two buttons in the top-left corner: stop floating, or go back to the browser. The browser hides again when you switch to another app.
 
 If FloatPeg quits unexpectedly while the browser is hidden, open it again and the window returns to its place.
 

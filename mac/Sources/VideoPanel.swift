@@ -2,17 +2,21 @@ import AppKit
 
 @MainActor
 protocol VideoPanelDelegate: AnyObject {
-    func videoClicked()
+    func videoMouse(_ type: CGEventType, at place: CGPoint)
+    func videoKey(_ event: NSEvent)
+    func videoReturned()
     func videoClosed()
 }
 
 final class VideoPanel: NSPanel {
     static let cornerRadius: CGFloat = 10
     var adjusted = false
+    fileprivate(set) var ratio: CGFloat
     private let picture = CALayer()
     private let notice = NSTextField(labelWithString: L("video.loading"))
 
     init(actions: VideoPanelDelegate, frame: CGRect) {
+        ratio = frame.height / frame.width
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -34,10 +38,28 @@ final class VideoPanel: NSPanel {
         setVisible(false)
     }
 
+    override var canBecomeKey: Bool { true }
+
+    override func becomeKey() {
+        super.becomeKey()
+        contentView?.layer?.borderWidth = 2
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        contentView?.layer?.borderWidth = 0
+    }
+
+    func releaseKeyboard() {
+        guard isKeyWindow else { return }
+        orderOut(nil)
+        orderFrontRegardless()
+    }
+
     func setVisible(_ on: Bool) {
         alphaValue = on ? 1 : 0
         ignoresMouseEvents = !on
-        if on { orderFrontRegardless() }
+        if on { orderFrontRegardless() } else if isKeyWindow { orderOut(nil) }
     }
 
     func clear() {
@@ -45,6 +67,15 @@ final class VideoPanel: NSPanel {
         CATransaction.setDisableActions(true)
         picture.contents = nil
         CATransaction.commit()
+    }
+
+    func fit(_ size: CGSize) {
+        ratio = size.height / size.width
+        let height = (frame.width * ratio).rounded()
+        guard abs(frame.height - height) > 1, (contentView as? VideoView)?.isPressed == false else { return }
+        var place = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: height)
+        if let top = screen?.visibleFrame.maxY, frame.maxY <= top { place.origin.y = min(place.minY, top - height) }
+        setFrame(place, display: true)
     }
 
     func show(_ surface: IOSurface, crop: CGRect) {
@@ -59,13 +90,20 @@ final class VideoPanel: NSPanel {
 
 final class VideoView: NSView {
     private static let smallestWidth: CGFloat = 200
-    private static let gripSize: CGFloat = 26
+    private static let gripSize: CGFloat = 24
+    private static let controlsHeight: CGFloat = 0.16
+    private static let keys: Set<UInt16> = [38, 40, 37, 46, 49, 123, 124]
     private weak var actions: VideoPanelDelegate?
     private let picture: CALayer
-    private let closeButton = NSButton()
-    private let grip = NSImageView()
-    private var press: (mouse: CGPoint, frame: CGRect, resizing: Bool)?
+    private lazy var buttons = GlassBar.make([
+        GlassButton("Unpin", "mirror.unpin", size: CGSize(width: 36, height: 32), target: self, action: #selector(close)),
+        GlassButton("Return", "video.return", size: CGSize(width: 36, height: 32), target: self, action: #selector(comeBack))
+    ], height: 32)
+    private let grip = GlassBar.grip(size: gripSize)
+    private var press: (mouse: CGPoint, frame: CGRect, part: Part)?
     private var moved = false
+    var isPressed: Bool { press != nil }
+    private enum Part { case picture, controls, corner }
 
     init(actions: VideoPanelDelegate, picture: CALayer) {
         self.actions = actions
@@ -76,38 +114,20 @@ final class VideoView: NSView {
         layer?.cornerRadius = VideoPanel.cornerRadius
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
+        layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
         picture.contentsGravity = .resizeAspect
         layer?.addSublayer(picture)
-        closeButton.image = NSImage(systemSymbolName: "pin.slash.fill", accessibilityDescription: L("mirror.unpin"))
-        closeButton.toolTip = L("mirror.unpin")
-        closeButton.isBordered = false
-        closeButton.wantsLayer = true
-        closeButton.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        closeButton.layer?.cornerRadius = 11
-        closeButton.contentTintColor = .white
-        closeButton.target = self
-        closeButton.action = #selector(close)
-        grip.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
-        grip.contentTintColor = .white
-        grip.wantsLayer = true
-        grip.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
-        grip.layer?.cornerRadius = 6
-        for control in [closeButton, grip] {
+        for control in [buttons, grip] {
             control.isHidden = true
-            control.translatesAutoresizingMaskIntoConstraints = false
             addSubview(control)
         }
         NSLayoutConstraint.activate([
-            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 22),
-            grip.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            grip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            grip.widthAnchor.constraint(equalToConstant: Self.gripSize),
-            grip.heightAnchor.constraint(equalToConstant: Self.gripSize)
+            buttons.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            buttons.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            grip.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            grip.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
         ])
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -121,47 +141,78 @@ final class VideoView: NSView {
     }
 
     @objc private func close() { actions?.videoClosed() }
+    @objc private func comeBack() { actions?.videoReturned() }
 
+    override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit is NSButton || hit == nil ? hit : self
     }
-    override func mouseEntered(with event: NSEvent) { showControls(true) }
-    override func mouseExited(with event: NSEvent) { if press == nil { showControls(false) } }
+    override func mouseEntered(with event: NSEvent) {
+        showControls(true)
+        send(.leftMouseDragged, event)
+    }
+
+    override func mouseMoved(with event: NSEvent) { send(.leftMouseDragged, event) }
+
+    override func mouseExited(with event: NSEvent) { if press == nil { leave() } }
+
+    override func keyDown(with event: NSEvent) { if Self.keys.contains(event.keyCode) { actions?.videoKey(event) } }
+    override func keyUp(with event: NSEvent) { if Self.keys.contains(event.keyCode) { actions?.videoKey(event) } }
+
+    private func leave() {
+        showControls(false)
+        (window as? VideoPanel)?.releaseKeyboard()
+    }
 
     private func showControls(_ on: Bool) {
-        closeButton.isHidden = !on
-        grip.isHidden = !on
+        for control in [buttons, grip] { if on { GlassBar.reveal(control) } else { control.isHidden = true } }
+    }
+
+    private func send(_ type: CGEventType, _ event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        actions?.videoMouse(type, at: CGPoint(x: min(1, max(0, point.x / bounds.width)), y: min(1, max(0, 1 - point.y / bounds.height))))
+    }
+
+    private func part(at point: CGPoint) -> Part {
+        let reach = Self.gripSize + 12
+        if point.x > bounds.maxX - reach, point.y > bounds.maxY - reach { return .corner }
+        return point.y < bounds.height * Self.controlsHeight ? .controls : .picture
     }
 
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
-        let corner = CGRect(x: bounds.maxX - Self.gripSize - 8, y: 0, width: Self.gripSize + 8, height: Self.gripSize + 8)
-        press = (window.convertPoint(toScreen: event.locationInWindow), window.frame, corner.contains(event.locationInWindow))
+        let part = part(at: event.locationInWindow)
+        press = (window.convertPoint(toScreen: event.locationInWindow), window.frame, part)
         moved = false
+        window.makeKey()
+        if part == .controls { send(.leftMouseDown, event) }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let window, let press else { return }
+        guard let window = window as? VideoPanel, let press else { return }
+        if press.part == .controls { return send(.leftMouseDragged, event) }
         let mouse = window.convertPoint(toScreen: event.locationInWindow)
         let move = CGPoint(x: mouse.x - press.mouse.x, y: mouse.y - press.mouse.y)
         guard moved || hypot(move.x, move.y) > 4 else { return }
         moved = true
-        (window as? VideoPanel)?.adjusted = true
-        guard press.resizing else {
+        window.adjusted = true
+        guard press.part == .corner else {
             return window.setFrameOrigin(CGPoint(x: press.frame.minX + move.x, y: press.frame.minY + move.y))
         }
-        let ratio = press.frame.height / press.frame.width
+        let ratio = window.ratio
         let largest = window.screen?.visibleFrame.width ?? .greatestFiniteMagnitude
-        let width = min(largest, max(Self.smallestWidth, press.frame.width + max(move.x, -move.y / ratio)))
-        window.setFrame(CGRect(x: press.frame.minX, y: press.frame.maxY - width * ratio, width: width, height: width * ratio), display: true)
+        let width = min(largest, max(Self.smallestWidth, press.frame.width + max(move.x, move.y / ratio))).rounded()
+        window.setFrame(CGRect(x: press.frame.minX, y: press.frame.minY, width: width, height: (width * ratio).rounded()), display: true)
     }
 
     override func mouseUp(with event: NSEvent) {
-        if press != nil, !moved { actions?.videoClicked() }
-        press = nil
-        showControls(bounds.contains(convert(event.locationInWindow, from: nil)))
+        guard let press else { return }
+        self.press = nil
+        if press.part == .picture, !moved { send(.leftMouseDown, event) }
+        if press.part == .controls || (press.part == .picture && !moved) { send(.leftMouseUp, event) }
+        if !bounds.contains(convert(event.locationInWindow, from: nil)) { leave() }
     }
 
     override func scrollWheel(with event: NSEvent) {}

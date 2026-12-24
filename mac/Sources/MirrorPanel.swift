@@ -49,7 +49,9 @@ final class MirrorPanel: NSPanel {
 
 private final class MirrorView: NSView {
     weak var actions: MirrorPanelDelegate?
-    private let unpinButton = NSButton()
+    private lazy var unpinButton = GlassBar.make([
+        GlassButton("Unpin", "mirror.unpin", size: CGSize(width: 70, height: 26), target: self, action: #selector(unpin))
+    ], height: 26)
     private var press: NSEvent?
     private var dragTimer: Timer?
     private var restingOrigin: CGPoint?
@@ -60,23 +62,11 @@ private final class MirrorView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.contentsGravity = .resize
-        unpinButton.image = NSImage(systemSymbolName: "pin.slash.fill", accessibilityDescription: L("mirror.unpin"))
-        unpinButton.toolTip = L("mirror.unpin")
-        unpinButton.isBordered = false
-        unpinButton.wantsLayer = true
-        unpinButton.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        unpinButton.layer?.cornerRadius = 11
-        unpinButton.contentTintColor = .white
-        unpinButton.target = self
-        unpinButton.action = #selector(unpin)
         unpinButton.isHidden = true
-        unpinButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(unpinButton)
         NSLayoutConstraint.activate([
-            unpinButton.topAnchor.constraint(equalTo: topAnchor, constant: 7),
-            unpinButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            unpinButton.widthAnchor.constraint(equalToConstant: 64),
-            unpinButton.heightAnchor.constraint(equalToConstant: 22)
+            unpinButton.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            unpinButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5)
         ])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
@@ -92,7 +82,9 @@ private final class MirrorView: NSView {
     override func mouseMoved(with event: NSEvent) { updateControls(event) }
     override func mouseExited(with event: NSEvent) { unpinButton.isHidden = true }
 
-    private func updateControls(_ event: NSEvent) { unpinButton.isHidden = !isInTitleBar(event) }
+    private func updateControls(_ event: NSEvent) {
+        if isInTitleBar(event) { GlassBar.reveal(unpinButton) } else { unpinButton.isHidden = true }
+    }
 
     private func isInTitleBar(_ event: NSEvent) -> Bool {
         bounds.maxY - event.locationInWindow.y <= titleBarHeight

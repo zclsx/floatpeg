@@ -27,6 +27,7 @@
 "relaunch.confirm" = "Reopen";
 "common.cancel" = "Cancel";
 "video.loading" = "Loading…";
+"video.return" = "Back to the browser";
 "mirror.unpin" = "Unpin";
 "mirror.blocked" = "Respond to the macOS dialog first, then click again.";
 "settings.title" = "FloatPeg Settings";

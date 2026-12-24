@@ -52,15 +52,27 @@ struct TargetWindow {
     }
 
     func scroll(_ event: CGEvent) {
-        guard let copy = event.copy(), let bounds, let setWindowLocation else { return }
-        for field in [windowNumberField, .mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent] {
-            copy.setIntegerValueField(field, value: Int64(id))
-        }
+        guard let copy = event.copy(), let bounds else { return }
         if copy.getIntegerValueField(.scrollWheelEventScrollCount) == 0 {
             copy.setIntegerValueField(.scrollWheelEventScrollCount, value: 1)
         }
-        setWindowLocation(copy, CGPoint(x: event.location.x - bounds.minX, y: event.location.y - bounds.minY))
-        copy.postToPid(pid)
+        send(copy, at: CGPoint(x: event.location.x - bounds.minX, y: event.location.y - bounds.minY))
+    }
+
+    func send(_ event: CGEvent, at point: CGPoint = .zero) {
+        guard let bounds, let setWindowLocation else { return }
+        event.location = CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y)
+        for field in [windowNumberField, .mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent] {
+            event.setIntegerValueField(field, value: Int64(id))
+        }
+        setWindowLocation(event, point)
+        event.postToPid(pid)
+    }
+
+    func sendMouse(_ type: CGEventType, at point: CGPoint) {
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left) else { return }
+        event.setIntegerValueField(.mouseEventClickState, value: 1)
+        send(event, at: point)
     }
 
     func bringToFront() {

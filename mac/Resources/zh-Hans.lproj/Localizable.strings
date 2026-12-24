@@ -27,6 +27,7 @@
 "relaunch.confirm" = "重新打开";
 "common.cancel" = "取消";
 "video.loading" = "载入中…";
+"video.return" = "回到浏览器";
 "mirror.unpin" = "取消置顶";
 "mirror.blocked" = "请先处理 macOS 的确认对话框，再点一次。";
 "settings.title" = "FloatPeg 设置";

@@ -24,7 +24,8 @@ final class VideoSession: Session {
     private var lastFrame: CGRect
     private var ended = false
     private var hidden: HiddenWindow?
-    private var returningTo: CGPoint?
+    private var returning: HiddenWindow?
+    private var primed = false
     private var exposedSince: Date?
     private var floating = true
     private var inUse: Bool
@@ -66,7 +67,7 @@ final class VideoSession: Session {
         ended = true
         timer?.invalidate()
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-        if let home = hidden?.home ?? returningTo { target.move(to: home) }
+        if let home = (hidden ?? returning)?.home { target.move(to: home) }
         HiddenWindow.recover()
         capture.stop()
         panel.orderOut(nil)
@@ -86,8 +87,8 @@ final class VideoSession: Session {
         missingSince = nil
         followFocus()
         if let hidden { return stayHidden(hidden, current) }
-        if let home = returningTo {
-            guard comeHome(to: home, from: current) else { return }
+        if let returning {
+            guard comeHome(returning, from: current) else { return }
         }
         if current != bounds {
             bounds = current
@@ -112,26 +113,30 @@ final class VideoSession: Session {
     private func giveBack() {
         floating = false
         returnDeadline = Date().addingTimeInterval(1)
-        guard let home = hidden?.home else { return }
-        hidden = nil
-        returningTo = home
-        target.move(to: home)
+        guard let hidden else { return }
+        self.hidden = nil
+        returning = hidden
+        target.move(to: hidden.home)
     }
 
-    private func comeHome(to home: CGPoint, from current: CGRect) -> Bool {
-        guard HiddenWindow.isReachable(current) else {
-            target.move(to: home)
+    private func comeHome(_ window: HiddenWindow, from current: CGRect) -> Bool {
+        if window.isFullScreen(current) {
+            setVisible(false)
             return false
         }
-        returningTo = nil
+        guard HiddenWindow.isReachable(current) else {
+            target.move(to: window.home)
+            return false
+        }
+        returning = nil
         HiddenWindow.recover()
         return true
     }
 
     private func stayHidden(_ hidden: HiddenWindow, _ current: CGRect) {
         bounds = current
-        let fullScreen = hidden.isFullScreen(current)
-        if fullScreen || !HiddenWindow.isReachable(current) {
+        if hidden.isFullScreen(current) { return videoReturned() }
+        if !HiddenWindow.isReachable(current) {
             exposedSince = nil
         } else {
             let since = exposedSince ?? Date()
@@ -142,14 +147,15 @@ final class VideoSession: Session {
             }
         }
         look()
-        setVisible(!fullScreen)
+        setVisible(true)
     }
 
     private func hideWindow() {
-        guard floating, hidden == nil, returningTo == nil, !ended, let frame = sight.frame,
+        guard floating, hidden == nil, returning == nil, !ended, let frame = sight.frame,
               let away = HiddenWindow(target, bounds: bounds) else { return }
         if !panel.adjusted { panel.setFrame(ScreenSpace.flip(frame), display: true) }
         hidden = away
+        primed = false
         Log.write("video window hidden home=\(away.home)")
     }
 
@@ -179,7 +185,7 @@ final class VideoSession: Session {
 
     private func update(_ video: WebVideo, _ latest: WebVideo.Sight, seenIn window: CGRect?) {
         looking = false
-        guard !ended, returningTo == nil else { return }
+        guard !ended, returning == nil else { return }
         guard let window else { return steady = false }
         let previous = sight
         steady = latest == .away || (latest.frame == previous.frame && window == seenBounds)
@@ -203,6 +209,7 @@ final class VideoSession: Session {
         crop = area
         panel.show(surface, crop: area)
         hideWindow()
+        if hidden != nil { panel.fit(CGSize(width: area.width * bounds.width, height: area.height * bounds.height)) }
     }
 
     private func matches(_ surface: IOSurface) -> Bool {
@@ -247,7 +254,30 @@ final class VideoSession: Session {
 }
 
 extension VideoSession: VideoPanelDelegate {
-    func videoClicked() {
+    private func prime() {
+        guard !primed, let point = point(at: CGPoint(x: 0.5, y: 0.5)) else { return }
+        primed = true
+        target.sendMouse(.leftMouseDown, at: point)
+        target.sendMouse(.leftMouseUp, at: CGPoint(x: point.x, y: 4))
+    }
+
+    func videoMouse(_ type: CGEventType, at place: CGPoint) {
+        guard hidden != nil, let point = point(at: place) else { return }
+        prime()
+        target.sendMouse(type, at: point)
+    }
+
+    func videoKey(_ event: NSEvent) {
+        guard hidden != nil, sight != .away, let event = event.cgEvent?.copy() else { return }
+        target.send(event)
+    }
+
+    private func point(at place: CGPoint) -> CGPoint? {
+        guard sight != .away, let crop else { return nil }
+        return CGPoint(x: (crop.minX + place.x * crop.width) * bounds.width, y: (crop.minY + place.y * crop.height) * bounds.height)
+    }
+
+    func videoReturned() {
         giveBack()
         target.bringToFront()
         refresh()

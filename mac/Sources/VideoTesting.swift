@@ -2,6 +2,101 @@
 import AppKit
 
 extension AppDelegate {
+    func testControls(_ pid: pid_t, folder: String) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        func mark(_ name: String) { Log.write("vt mark \(name) ms=\(Int(Date().timeIntervalSince1970 * 1000)) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "") key=\((session as? VideoSession)?.panel.isKeyWindow ?? false)") }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+        for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+        guard let video = WebVideo.at(probe, pid: pid) else { return Log.write("vt done no-video") }
+        pin(target, video: video)
+        await wait(2)
+        guard let panel = (session as? VideoSession)?.panel else { return Log.write("vt done no-session") }
+        for _ in 0..<120 where CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!) < 8 { await wait(0.5) }
+        guard CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!) >= 8 else { return Log.write("vt done busy") }
+        let start = ScreenSpace.mouse
+        let work = pid_t(UserDefaults.standard.integer(forKey: "test-work"))
+        NSRunningApplication(processIdentifier: work)?.activate(options: [])
+        await wait(1)
+        Log.write("vt ready visible=\((session as? VideoSession)?.visible ?? false)")
+        func mouse(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { let f = ScreenSpace.flip(panel.frame); return CGPoint(x: f.minX + f.width * x, y: f.minY + f.height * y) }
+        func glide(_ type: CGEventType, _ from: CGPoint, _ to: CGPoint) async {
+            for step in 1...12 { let t = CGFloat(step) / 12; mouse(type, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)); await wait(0.02) }
+        }
+        func click(_ point: CGPoint) async { mouse(.mouseMoved, point); await wait(0.1); mouse(.leftMouseDown, point); await wait(0.05); mouse(.leftMouseUp, point); await wait(0.6) }
+        func press(_ code: CGKeyCode) async { guard NSWorkspace.shared.frontmostApplication?.processIdentifier == (session as? VideoSession == nil || (session as? VideoSession)?.visible == false ? pid : work) else { return Log.write("vt not-front") }; for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap); await wait(0.03) }; await wait(0.5) }
+        let outside = CGPoint(x: ScreenSpace.flip(panel.frame).maxX + 60, y: ScreenSpace.flip(panel.frame).maxY + 60)
+        mark("jump-in-and-stay"); mouse(.mouseMoved, at(0.4, 0.4)); await wait(1)
+        await capture(panel.frame, to: "\(folder)/c-still.png")
+        mouse(.mouseMoved, outside); await wait(0.5)
+        mark("hover"); await glide(.mouseMoved, outside, at(0.5, 0.4)); await wait(0.5)
+        await capture(panel.frame, to: "\(folder)/c-hover.png")
+        mark("type-before-click"); await press(0)
+        mark("click-pause"); await click(at(0.5, 0.4))
+        mark("right"); await press(124)
+        mark("left"); await press(123)
+        mark("space"); await press(49)
+        mark("drag-progress"); mouse(.mouseMoved, at(0.2, 0.912)); await wait(0.1); mouse(.leftMouseDown, at(0.2, 0.912)); await glide(.leftMouseDragged, at(0.2, 0.912), at(0.7, 0.912)); mouse(.leftMouseUp, at(0.7, 0.912)); await wait(0.6)
+        mark("click-play-button"); await click(at(0.04, 0.96))
+        await capture(panel.frame, to: "\(folder)/c-seek.png")
+        mark("leave-and-type"); await glide(.mouseMoved, at(0.5, 0.5), outside); await wait(0.4); mark("typed"); await press(0); await press(49); await press(124)
+        let before = panel.frame
+        mark("move-float"); mouse(.mouseMoved, at(0.5, 0.4)); await wait(0.1); mouse(.leftMouseDown, at(0.5, 0.4)); let from = at(0.5, 0.4); await glide(.leftMouseDragged, from, CGPoint(x: from.x + 100, y: from.y + 60)); mouse(.leftMouseUp, CGPoint(x: from.x + 100, y: from.y + 60)); await wait(0.4)
+        Log.write("vt moved \(before) -> \(panel.frame)")
+        let corner = at(0.985, 0.03)
+        mark("resize"); mouse(.mouseMoved, corner); await wait(0.1); mouse(.leftMouseDown, corner); await glide(.leftMouseDragged, corner, CGPoint(x: corner.x - 300, y: corner.y + 168)); mouse(.leftMouseUp, CGPoint(x: corner.x - 300, y: corner.y + 168)); await wait(0.4)
+        Log.write("vt resized \(panel.frame)")
+        await capture(panel.frame, to: "\(folder)/c-small.png")
+        mark("small-click"); await click(at(0.5, 0.4))
+        let first = panel.frame
+        for _ in 1...4 {
+            for shift in [-400.0, 400.0] {
+                let from = at(0.985, 0.03), to = CGPoint(x: from.x + shift, y: from.y)
+                mouse(.mouseMoved, from); await wait(0.1); mouse(.leftMouseDown, from); await glide(.leftMouseDragged, from, CGPoint(x: to.x, y: from.y - shift * 0.5625)); mouse(.leftMouseUp, CGPoint(x: to.x, y: from.y - shift * 0.5625)); await wait(0.2)
+            }
+        }
+        Log.write("vt resized-4-times \(first) -> \(panel.frame)")
+        mark("theater"); await click(at(0.89, 0.96)); await wait(1.5)
+        Log.write("vt theater panel=\(panel.frame) crop=\((session as? VideoSession)?.crop ?? .zero)")
+        mouse(.mouseMoved, at(0.5, 0.5)); await wait(0.5)
+        await capture(panel.frame, to: "\(folder)/c-theater.png")
+        mark("theater-play"); await click(at(0.025, 0.95))
+        mark("theater-off"); await click(at(0.925, 0.95)); await wait(1.5)
+        Log.write("vt theater-off panel=\(panel.frame)")
+        mark("fullscreen"); await click(at(0.965, 0.96)); await wait(2.5)
+        Log.write("vt fullscreen window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")")
+        if let bounds = target.bounds, HiddenWindow.fillsScreen(bounds) { await press(53); await wait(2.5) }
+        Log.write("vt after-fullscreen window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false)")
+        let edge = at(0.985, 0.03)
+        mark("smallest"); mouse(.mouseMoved, edge); await wait(0.1); mouse(.leftMouseDown, edge); await glide(.leftMouseDragged, edge, CGPoint(x: edge.x - 500, y: edge.y + 280)); mouse(.leftMouseUp, CGPoint(x: edge.x - 500, y: edge.y + 280)); await wait(0.3)
+        func inside(_ x: CGFloat, _ y: CGFloat) -> CGPoint { let f = ScreenSpace.flip(panel.frame); return CGPoint(x: f.minX + x, y: f.minY + y) }
+        mouse(.mouseMoved, inside(62, 24)); await wait(0.4)
+        await capture(panel.frame, to: "\(folder)/c-smallest.png")
+        Log.write("vt smallest \(panel.frame)")
+        mark("return-button"); await click(inside(62, 24)); await wait(1)
+        Log.write("vt returned window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false) frontIsBrowser=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)")
+        NSRunningApplication(processIdentifier: work)?.activate(options: []); await wait(2)
+        Log.write("vt switched window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false)")
+        mark("unpin-button"); await click(inside(26, 24)); await wait(1)
+        Log.write("vt unpinned=\(session == nil)")
+        pin(target)
+        NSRunningApplication(processIdentifier: work)?.activate(options: []); await wait(2)
+        let title = CGPoint(x: window.bounds.minX + 40, y: window.bounds.minY + 18)
+        mouse(.mouseMoved, CGPoint(x: title.x + 300, y: title.y)); await wait(0.2); mouse(.mouseMoved, title); await wait(0.5)
+        if let mirror = (session as? PinSession)?.panel {
+            await capture(mirror.frame, to: "\(folder)/c-window.png")
+            mark("window-unpin"); await click(title); await wait(0.5)
+            Log.write("vt window-unpinned=\(session == nil)")
+        }
+        mouse(.mouseMoved, start)
+        mark("end")
+        session?.end(nil)
+        Log.write("vt closed window=\(target.bounds ?? .zero)")
+        Log.write("vt done controls")
+        NSApp.terminate(nil)
+    }
+
     func testVideo(_ pid: pid_t, folder: String) async {
         func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
         _ = WebVideo.at(ScreenSpace.mouse, pid: pid)
@@ -56,7 +151,7 @@ extension AppDelegate {
         }
         NSApp.setActivationPolicy(.accessory)
         work.orderOut(nil)
-        session.videoClicked()
+        session.videoReturned()
         await wait(1.5)
         await report("clicked", session)
         await capture(area, to: "\(folder)/3-clicked.png")
@@ -72,7 +167,7 @@ extension AppDelegate {
         await wait(2)
         session.videoClosed()
         await wait(1)
-        Log.write("vt closed window=\(target.bounds?.origin ?? .zero) saved=\(UserDefaults.standard.array(forKey: "hiddenWindow") != nil)")
+        Log.write("vt closed window=\(target.bounds?.origin ?? .zero) saved=\(UserDefaults.standard.array(forKey: "hiddenWindowInTests") != nil)")
         work.orderOut(nil)
         Log.write("vt done hidden")
         NSApp.terminate(nil)
