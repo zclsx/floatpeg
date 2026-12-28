@@ -4,6 +4,7 @@ import AppKit
 protocol VideoPanelDelegate: AnyObject {
     func videoMouse(_ type: CGEventType, at place: CGPoint)
     func videoKey(_ event: NSEvent)
+    func videoLateKey(_ event: NSEvent)
     func videoLeft()
     func videoReturned()
     func videoClosed()
@@ -14,7 +15,7 @@ final class VideoPanel: NSPanel {
     var adjusted = false
     fileprivate(set) var ratio: CGFloat
     var isBlank: Bool { notice.isHidden && picture.contents == nil }
-    private let picture = CALayer()
+    let picture = CALayer()
     private let notice = NSTextField(labelWithString: L("video.loading"))
 
     init(actions: VideoPanelDelegate, frame: CGRect) {
@@ -37,6 +38,11 @@ final class VideoPanel: NSPanel {
             notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             notice.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
+        if let saved = Settings.floatFrame,
+           let place = FloatShape.restored(saved, ratio: ratio, screens: NSScreen.screens.map(\.visibleFrame)) {
+            setFrame(place, display: false)
+            adjusted = true
+        }
         setVisible(false)
     }
 
@@ -156,12 +162,25 @@ final class VideoView: NSView {
 
     override func mouseExited(with event: NSEvent) { if !isPressed { leave() } }
 
-    override func keyDown(with event: NSEvent) { if Self.keys.contains(event.keyCode) { actions?.videoKey(event) } }
-    override func keyUp(with event: NSEvent) { if Self.keys.contains(event.keyCode) { actions?.videoKey(event) } }
+    override func keyDown(with event: NSEvent) { type(event) }
+    override func keyUp(with event: NSEvent) { type(event) }
+
+    private func type(_ event: NSEvent) {
+        if !isPressed, isOutside {
+            actions?.videoLateKey(event)
+            leave()
+        } else if Self.keys.contains(event.keyCode) {
+            actions?.videoKey(event)
+        }
+    }
+
+    private var isOutside: Bool {
+        guard let window else { return true }
+        return !bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
 
     private func leave() {
         showControls(false)
-        (window as? VideoPanel)?.releaseKeyboard()
         actions?.videoLeft()
     }
 
@@ -253,8 +272,7 @@ final class VideoView: NSView {
     }
 
     private func leaveIfOutside() {
-        guard let window, !bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
-        leave()
+        if isOutside { leave() }
     }
 
     override func scrollWheel(with event: NSEvent) {}

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toggle: { [weak self] in self?.toggle() },
             pick: { [weak self] in self?.startPicking() },
             unpin: { [weak self] in self?.session?.end(nil) },
+            conceal: { [weak self] in self?.toggleConcealed() },
             relaunch: { [weak self] in self?.confirmRelaunch() },
             openPermissions: { [weak self] in self?.onboarding.present() },
             settings: { [weak self] in self?.settings.present() },
@@ -42,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     var menuState: StatusMenuState {
-        StatusMenuState(pinned: session?.target, pinnedPauses: session != nil && frozenWhenCovered() != nil, message: message)
+        StatusMenuState(pinned: session?.target, pinnedPauses: session != nil && frozenWhenCovered() != nil,
+                        isVideo: session is VideoSession, isConcealed: session?.isConcealed ?? false, message: message)
     }
 
     var menuAnchor: CGRect {
@@ -57,6 +59,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let session, target == nil || target?.id == session.target.id { return session.end(nil) }
         guard let target else { return fail(L("error.noWindow")) }
         pin(target)
+    }
+
+    func toggleConcealed() {
+        guard let session else { return NSSound.beep() }
+        session.isConcealed.toggle()
+        Log.write("concealed=\(session.isConcealed)")
     }
 
     func startPicking() {
@@ -86,7 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !suspended else { return nil }
         let bindings: [(Shortcut, @MainActor () -> Void)] = [
             (Settings.pinShortcut, { [weak self] in self?.toggle() }),
-            (Settings.pickShortcut, { [weak self] in self?.startPicking() })
+            (Settings.pickShortcut, { [weak self] in self?.startPicking() }),
+            (Settings.hideShortcut, { [weak self] in self?.toggleConcealed() })
         ]
         var error: String?
         for (index, (shortcut, action)) in bindings.enumerated() {
@@ -155,22 +164,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func relaunch(_ chromium: ChromiumApp) {
+        let isVideo = session is VideoSession
         session?.end(nil)
         Task {
             do {
                 let pid = try await chromium.relaunch()
-                await pinFirstWindow(of: pid)
+                await pinFirstWindow(of: pid, isVideo: isVideo)
             } catch {
                 fail(error.localizedDescription)
             }
         }
     }
 
-    private func pinFirstWindow(of pid: pid_t) async {
+    private func pinFirstWindow(of pid: pid_t, isVideo: Bool) async {
         for _ in 0..<40 {
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard session == nil else { return }
             if let window = WindowInfo.visible().first(where: { $0.pid == pid }), let target = TargetWindow.find(window) {
+                if isVideo { return startPicking() }
                 return pin(target)
             }
         }

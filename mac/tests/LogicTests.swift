@@ -60,6 +60,17 @@ struct LogicTests {
             guard let fitted = FloatShape.fitted(frame, ratio: dice.number(300...1500) / 1000, top: top) else { return nil }
             return fitted.maxY <= top ? nil : "\(frame) -> \(fitted) top \(top)"
         }
+        check("a remembered float comes back whole, in shape and on screen") { dice in
+            let screens = [CGRect(x: 0, y: 0, width: dice.number(1000...2560), height: dice.number(700...1440)), CGRect(x: 2560, y: dice.number(-400...400), width: dice.number(1000...1920), height: dice.number(700...1080))]
+            let saved = CGRect(x: dice.number(-1500...5000), y: dice.number(-1500...2500), width: dice.number(200...2560), height: dice.number(80...1440)), ratio = dice.number(40...180) / 100
+            guard let place = FloatShape.restored(saved, ratio: ratio, screens: screens) else {
+                return screens.contains { let part = $0.intersection(saved); return part.width >= 60 && part.height >= 60 } ? "\(saved) forgotten" : nil
+            }
+            guard screens.contains(where: { $0.contains(place) }) else { return "\(saved) ratio \(ratio) lands at \(place)" }
+            guard abs(place.height - place.width * ratio) <= 1 else { return "\(place) loses ratio \(ratio)" }
+            let fits = screens.contains { $0.contains(CGRect(x: saved.minX, y: saved.minY, width: saved.width, height: (saved.width * ratio).rounded(.down))) }
+            return fits && (place.origin != saved.origin || place.width != saved.width) ? "\(saved) moved to \(place)" : nil
+        }
         check("a click on the float lands on the same spot of the player") { dice in
             let window = CGRect(x: dice.number(-500...3000), y: dice.number(-300...2000), width: dice.number(500...2500), height: dice.number(400...1400))
             let size = CGSize(width: dice.number(240...Int(window.width)), height: dice.number(135...Int(window.height)))

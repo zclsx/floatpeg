@@ -36,7 +36,7 @@
 "settings.pick" = "Pick a Window";
 "settings.login" = "Open at login";
 "settings.record" = "Press a shortcut";
-"settings.duplicate" = "The two shortcuts must be different";
+"settings.duplicate" = "Each shortcut must be different";
 "settings.reset" = "Restore Default Shortcuts";
 "settings.version" = "Version %@";
 "onboarding.title" = "Set Up FloatPeg";
@@ -62,3 +62,7 @@
 "onboarding.restart" = "Restart FloatPeg";
 "settings.language" = "Language";
 "settings.system" = "System Default";
+"menu.show" = "Show the Float";
+"menu.hide" = "Hide the Float";
+"menu.videoPauses" = "Pauses when the whole screen is covered";
+"settings.hide" = "Hide or Show the Float";

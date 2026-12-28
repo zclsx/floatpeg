@@ -13,6 +13,7 @@ final class VideoSession: Session {
     private(set) var panel: VideoPanel!
     private var timer: Timer?
     private var observer: NSObjectProtocol?
+    private let keys = KeyRelay()
     private var bounds = CGRect.zero
     private var seenBounds: CGRect
     private var steady = false
@@ -20,9 +21,19 @@ final class VideoSession: Session {
     private(set) var crop: CGRect?
     private(set) var surface: IOSurface?
     private(set) var visible = false
+    var isConcealed = false {
+        didSet {
+            if isConcealed { videoLeft() } else { draw() }
+            refresh()
+        }
+    }
     private static let patience: TimeInterval = 3
     private static let settling: TimeInterval = 2
     private static let restingInterval: TimeInterval = 0.45
+    private static let handoverLimit: TimeInterval = 0.4
+    private static let handoverRest: TimeInterval = 0.03
+    private static let unseenRecheck: TimeInterval = 0.25
+    private var unseenUntil = 0.0
     private var lastFrame: CGRect
     private var ended = false
     private var hiding: Hiding
@@ -31,6 +42,7 @@ final class VideoSession: Session {
     private var primed = false
     private var loan = FocusLoan()
     private var lender: TargetWindow?
+    private var handover: TimeInterval?
     private var restarts = 0
 
     init?(target: TargetWindow, video: WebVideo, onEnd: @escaping (String?) -> Void) {
@@ -60,6 +72,7 @@ final class VideoSession: Session {
                 self.refresh()
             }
         }
+        keys.start()
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.beat() }
         }
@@ -75,19 +88,30 @@ final class VideoSession: Session {
         guard !ended else { return }
         ended = true
         timer?.invalidate()
+        keys.stop()
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         returnFocus()
         carry(hiding.end(on: .current))
         capture.stop()
+        if panel.adjusted { Settings.floatFrame = panel.frame }
         panel.orderOut(nil)
         Log.write("video unpin \(message ?? "")")
         onEnd(message)
     }
 
     private func receive(_ surface: IOSurface) {
-        guard !ended else { return }
+        guard !ended, !isPausedPicture(surface) else { return }
         self.surface = surface
-        draw()
+        if !isConcealed { draw() }
+    }
+
+    private func isPausedPicture(_ surface: IOSurface) -> Bool {
+        guard hiding.isAway, let crop, surface.isBlack(in: crop) else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now < unseenUntil { return true }
+        guard ScreenSpace.isCovered(target.id) else { return false }
+        unseenUntil = now + Self.unseenRecheck
+        return true
     }
 
     private func beat() {
@@ -183,9 +207,9 @@ final class VideoSession: Session {
         guard let window else { return steady = false }
         let previous = sight
         steady = latest == .away || (latest.frame == previous.frame && window == seenBounds)
-        if !steady, let old = previous.frame, offset(latest.frame, window) != offset(old, seenBounds) {
+        if !hiding.isAway, !steady, let old = previous.frame, offset(latest.frame, window) != offset(old, seenBounds) {
             panel.clear()
-            if !hiding.isAway { setVisible(false) }
+            setVisible(false)
         }
         seenBounds = window
         self.video = video
@@ -217,6 +241,7 @@ final class VideoSession: Session {
     private func currentCrop() -> CGRect? { sight.frame.flatMap { FloatShape.crop(of: $0, in: bounds) } }
 
     private func setVisible(_ on: Bool) {
+        let on = on && !isConcealed
         guard on != visible else { return }
         visible = on
         panel.setVisible(on)
@@ -279,7 +304,11 @@ extension VideoSession: VideoPanelDelegate {
         guard hiding.isAway, let point = point(at: place) else { return }
         if type != .leftMouseDragged { lastInput = ProcessInfo.processInfo.systemUptime }
         prime()
-        if type == .leftMouseDown { borrowFocus() }
+        if type == .leftMouseDown {
+            handover = nil
+            keys.drop()
+            borrowFocus()
+        }
         target.sendMouse(type, at: point)
     }
 
@@ -294,7 +323,29 @@ extension VideoSession: VideoPanelDelegate {
         return FloatShape.point(at: place, in: crop, of: bounds.size)
     }
 
-    func videoLeft() { returnFocus() }
+    func videoLateKey(_ event: NSEvent) { keys.keep(event) }
+
+    func videoLeft() {
+        guard handover == nil, panel.isKeyWindow || loan.owner != nil else { return }
+        keys.hold()
+        handover = ProcessInfo.processInfo.systemUptime + Self.handoverLimit
+        returnFocus()
+        handOver()
+    }
+
+    private func handOver() {
+        guard !ended, let limit = handover else { return }
+        let isWaiting = loan.owner != nil && target.isInUse && ProcessInfo.processInfo.systemUptime < limit
+        guard !isWaiting else {
+            return DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in self?.handOver() }
+        }
+        panel.releaseKeyboard()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.handoverRest) { [weak self] in
+            guard let self, handover == limit else { return }
+            handover = nil
+            keys.deliver()
+        }
+    }
 
     func videoReturned() {
         loan = FocusLoan()

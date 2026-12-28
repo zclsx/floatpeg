@@ -1,5 +1,6 @@
 #if TESTING
 import AppKit
+import ScreenCaptureKit
 
 extension AppDelegate {
     func testControls(_ pid: pid_t, folder: String) async {
@@ -193,6 +194,250 @@ extension AppDelegate {
         session?.end(nil)
         await wait(1)
         Log.write("vt done hold window=\(target.bounds?.origin ?? .zero)")
+        NSApp.terminate(nil)
+    }
+
+    private func pinVideo(of pid: pid_t) async -> VideoSession? {
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return nil }
+        target.bringToFront()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+        for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard let video = WebVideo.at(probe, pid: pid) else { return nil }
+        pin(target, video: video)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))?.activate(options: [])
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        return session as? VideoSession
+    }
+
+    func testCover(_ pid: pid_t) async {
+        guard let video = await pinVideo(of: pid) else { return Log.write("vt done no-video") }
+        let app = AXUIElementCreateApplication(pid_t(UserDefaults.standard.integer(forKey: "test-work")))
+        var found: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &found)
+        guard let found else { return Log.write("vt done no-work-window") }
+        let work = found as! AXUIElement
+        for round in 1...3 {
+            for isFull in [true, false] {
+                AXUIElementSetAttributeValue(work, "AXFullScreen" as CFString, isFull as CFBoolean)
+                let start = ProcessInfo.processInfo.systemUptime
+                var last = "", shownBlack = 0, samples = 0, changes = 0, seed: UInt32 = 0
+                while ProcessInfo.processInfo.systemUptime - start < (isFull ? 9 : 4) {
+                    let onScreen = WindowInfo.visible().contains { $0.pid == pid }
+                    let shown = video.panel.picture.contents as? IOSurface
+                    let isBlack = shown?.isBlack(in: video.crop ?? .zero) ?? true
+                    let state = "arrivedBlack=\(video.surface?.isBlack(in: video.crop ?? .zero) ?? true) shownBlack=\(isBlack) onScreen=\(onScreen) visible=\(video.visible)"
+                    if state != last { Log.write("vt cover \(round) full=\(isFull) ms=\(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) \(state)"); last = state }
+                    samples += 1
+                    if isBlack { shownBlack += 1 }
+                    if let shown, shown.seed != seed { seed = shown.seed; changes += 1 }
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                }
+                Log.write("vt covered \(round) full=\(isFull) covered=\(ScreenSpace.isCovered(video.target.id)) shownBlack=\(shownBlack)/\(samples) changes=\(changes)")
+            }
+        }
+        let cover = NSWindow(contentRect: NSScreen.screens[0].frame, styleMask: .borderless, backing: .buffered, defer: false)
+        cover.isReleasedWhenClosed = false
+        cover.backgroundColor = .darkGray
+        cover.orderFrontRegardless()
+        var black = 0, changes = 0, seed: UInt32 = 0
+        for _ in 0..<150 {
+            let shown = video.panel.picture.contents as? IOSurface
+            if shown?.isBlack(in: video.crop ?? .zero) ?? true { black += 1 }
+            if let shown, shown.seed != seed { seed = shown.seed; changes += 1 }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        Log.write("vt same-desktop-cover covered=\(ScreenSpace.isCovered(video.target.id)) shownBlack=\(black)/150 changes=\(changes) onScreen=\(WindowInfo.visible().contains { $0.pid == pid })")
+        cover.orderOut(nil)
+        session?.end(nil)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        Log.write("vt done cover")
+        NSApp.terminate(nil)
+    }
+
+    func testUncover(_ pid: pid_t) async {
+        guard let video = await pinVideo(of: pid) else { return Log.write("vt done no-video") }
+        let app = AXUIElementCreateApplication(pid_t(UserDefaults.standard.integer(forKey: "test-work")))
+        var found: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &found)
+        guard let found else { return Log.write("vt done no-work-window") }
+        let work = found as! AXUIElement
+        var flashes = 0
+        for round in 1...10 {
+            AXUIElementSetAttributeValue(work, "AXFullScreen" as CFString, kCFBooleanTrue)
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true), let display = content.displays.first else { return Log.write("vt done no-display") }
+            let settings = SCStreamConfiguration()
+            settings.sourceRect = ScreenSpace.flip(video.panel.frame).insetBy(dx: 40, dy: 40)
+            settings.width = Int(settings.sourceRect.width)
+            settings.height = Int(settings.sourceRect.height)
+            settings.pixelFormat = kCVPixelFormatType_32BGRA
+            settings.showsCursor = false
+            settings.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+            let eye = ScreenEye()
+            let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: settings, delegate: nil)
+            try? stream.addStreamOutput(eye, type: .screen, sampleHandlerQueue: eye.queue)
+            try? await stream.startCapture()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            eye.queue.sync { eye.start() }
+            AXUIElementSetAttributeValue(work, "AXFullScreen" as CFString, kCFBooleanFalse)
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            try? await stream.stopCapture()
+            let (frames, black) = eye.queue.sync { (eye.frames, eye.black) }
+            if !black.isEmpty { flashes += 1 }
+            Log.write("vt uncover \(round) screenFrames=\(frames) black=\(black.prefix(8))ms")
+        }
+        session?.end(nil)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        Log.write("vt done uncover flashes=\(flashes)/10")
+        NSApp.terminate(nil)
+    }
+
+    func testHeld(_ pid: pid_t) async {
+        guard let panel = await pinVideo(of: pid)?.panel else { return Log.write("vt done no-video") }
+        let start = ScreenSpace.mouse, frame = ScreenSpace.flip(panel.frame)
+        let inside = CGPoint(x: frame.minX + 300, y: frame.minY + 200), outside = CGPoint(x: frame.maxX + 60, y: frame.maxY + 60)
+        for index in 0..<30 {
+            await Task.detached {
+                func mouse(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+                func key(_ down: Bool, repeated: Bool = false) {
+                    let event = CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: down)
+                    event?.setIntegerValueField(.keyboardEventAutorepeat, value: repeated ? 1 : 0)
+                    event?.post(tap: .cghidEventTap)
+                }
+                mouse(.mouseMoved, inside); usleep(300_000)
+                mouse(.leftMouseDown, inside); usleep(40_000); mouse(.leftMouseUp, inside); usleep(400_000)
+                mouse(.mouseMoved, outside)
+                key(true)
+                if index < 20 { usleep(450_000) } else { for _ in 0..<15 { usleep(30_000); key(true, repeated: true) } }
+                key(false)
+                usleep(350_000)
+            }.value
+        }
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left)?.post(tap: .cghidEventTap)
+        session?.end(nil)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        Log.write("vt done held")
+        NSApp.terminate(nil)
+    }
+
+    func testDaily(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let work = NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))
+        func see() async -> WebVideo? {
+            let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+            for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+            return WebVideo.at(probe, pid: pid)
+        }
+        func state(_ name: String) {
+            let panel: NSPanel? = (session as? VideoSession)?.panel ?? (session as? PinSession)?.panel
+            Log.write("vt \(name) shown=\((panel?.alphaValue ?? 0) > 0) passes=\(panel?.ignoresMouseEvents ?? true) blank=\((session as? VideoSession)?.panel.isBlank ?? false) frame=\(panel?.frame ?? .zero) window=\(target.bounds?.origin ?? .zero)")
+        }
+        guard let video = await see() else { return Log.write("vt done no-video") }
+        pin(target, video: video)
+        await wait(1)
+        work?.activate(options: [])
+        await wait(1.5)
+        state("video")
+        if let shots = UserDefaults.standard.string(forKey: "test-shots") {
+            menu.show(menuState, below: menuAnchor)
+            await wait(0.8)
+            await capture(menu.panel.frame, to: "\(shots)/menu-video.png")
+            menu.panel.dismiss()
+            await wait(0.5)
+        }
+        toggleConcealed(); await wait(0.6); state("video-hidden"); await wait(3); state("video-still-hidden")
+        toggleConcealed(); await wait(0.3); state("video-back")
+        guard let panel = (session as? VideoSession)?.panel else { return Log.write("vt done no-session") }
+        let place = CGRect(x: 1300, y: 500, width: 600, height: 600 * panel.ratio)
+        panel.setFrame(place, display: true)
+        panel.adjusted = true
+        toggleConcealed(); await wait(0.3)
+        session?.end(nil)
+        await wait(1.5)
+        target.bringToFront()
+        await wait(1)
+        guard let again = await see() else { return Log.write("vt done no-video-again") }
+        pin(target, video: again)
+        await wait(1)
+        work?.activate(options: [])
+        await wait(1)
+        state("video-remembered")
+        session?.end(nil)
+        await wait(1.5)
+        Settings.floatFrame = CGRect(x: 9000, y: 9000, width: 600, height: 340)
+        target.bringToFront()
+        await wait(1)
+        guard let third = await see() else { return Log.write("vt done no-video-third") }
+        pin(target, video: third)
+        await wait(1)
+        state("video-lost-screen")
+        session?.end(nil)
+        await wait(1.5)
+        pin(target)
+        work?.activate(options: [])
+        await wait(1.5)
+        state("whole")
+        toggleConcealed(); await wait(0.6); state("whole-hidden")
+        toggleConcealed(); await wait(0.6); state("whole-back")
+        session?.end(nil)
+        await wait(0.5)
+        Settings.floatFrame = nil
+        Log.write("vt done daily home=\(target.bounds == window.bounds)")
+        NSApp.terminate(nil)
+    }
+
+    func testTyping(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        let windows = WindowInfo.visible().filter { $0.pid == pid }
+        let work = NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))
+        guard let last = windows.last, let target = TargetWindow.find(last) else { return Log.write("vt done no-window") }
+        let peer = windows.count == 2 ? TargetWindow.find(windows[0]) : nil
+        target.bringToFront()
+        await wait(1)
+        let probe = CGPoint(x: windows[windows.count - 1].bounds.minX + 400, y: last.bounds.minY + 400)
+        for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+        guard let video = WebVideo.at(probe, pid: pid) else { return Log.write("vt done no-video") }
+        pin(target, video: video)
+        await wait(1)
+        if let peer { peer.bringToFront() } else { work?.activate(options: []) }
+        await wait(2)
+        guard let panel = (session as? VideoSession)?.panel else { return Log.write("vt done no-session") }
+        let start = ScreenSpace.mouse, frame = ScreenSpace.flip(panel.frame)
+        let inside = CGPoint(x: frame.minX + 300, y: frame.minY + 200), outside = CGPoint(x: frame.maxX + 60, y: frame.maxY + 60)
+        for (index, delay) in [0, 20, 50, 100].enumerated() {
+            let letter = [CGKeyCode(11), 5, 34, 32][index]
+            for _ in 1...10 {
+                await Task.detached {
+                    func mouse(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+                    mouse(.mouseMoved, inside); usleep(300_000)
+                    mouse(.leftMouseDown, inside); usleep(40_000); mouse(.leftMouseUp, inside); usleep(400_000)
+                    mouse(.mouseMoved, outside); usleep(UInt32(delay) * 1000)
+                    for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: letter, keyDown: down)?.post(tap: .cghidEventTap); usleep(8_000) }
+                    usleep(350_000)
+                }.value
+            }
+            Log.write("vt typed delay=\(delay)ms letter=\(["b", "g", "i", "u"][index]) times=10")
+        }
+        for _ in 1...10 {
+            await Task.detached {
+                func mouse(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+                mouse(.mouseMoved, inside); usleep(300_000)
+                mouse(.leftMouseDown, inside); usleep(40_000); mouse(.leftMouseUp, inside); usleep(400_000)
+                mouse(.mouseMoved, outside)
+                for letter in [CGKeyCode(40), 46, 38, 37] {
+                    for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: letter, keyDown: down)?.post(tap: .cghidEventTap); usleep(12_000) }
+                }
+                usleep(350_000)
+            }.value
+        }
+        Log.write("vt typed burst=kmjl times=10")
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left)?.post(tap: .cghidEventTap)
+        session?.end(nil)
+        await wait(1)
+        Log.write("vt done typing")
         NSApp.terminate(nil)
     }
 
@@ -410,6 +655,21 @@ extension AppDelegate {
         work.orderOut(nil)
         Log.write("vt done hidden")
         NSApp.terminate(nil)
+    }
+}
+
+final class ScreenEye: NSObject, SCStreamOutput {
+    let queue = DispatchQueue(label: "floatpeg.eye")
+    private(set) var frames = 0
+    private(set) var black: [Int] = []
+    private var began = 0.0
+
+    func start() { (frames, black, began) = (0, [], ProcessInfo.processInfo.systemUptime) }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard let pixels = buffer.imageBuffer, let surface = CVPixelBufferGetIOSurface(pixels)?.takeUnretainedValue() else { return }
+        frames += 1
+        if unsafeBitCast(surface, to: IOSurface.self).isBlack(in: CGRect(x: 0, y: 0, width: 1, height: 1)) { black.append(Int((ProcessInfo.processInfo.systemUptime - began) * 1000)) }
     }
 }
 #endif

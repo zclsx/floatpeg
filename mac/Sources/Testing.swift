@@ -5,6 +5,7 @@ import ScreenCaptureKit
 extension AppDelegate {
     func runTests() {
         let defaults = UserDefaults.standard
+        Settings.floatFrame = nil
         if let folder = defaults.string(forKey: "test-ui") { testInterface(folder) }
         if defaults.bool(forKey: "test-confirm") {
             Settings.screenConfirmed = false
@@ -19,6 +20,11 @@ extension AppDelegate {
         if let folder = defaults.string(forKey: "test-full") { Task { await testFull(pid, folder: folder) }; return }
         if defaults.bool(forKey: "test-reselect") { Task { await testReselect(pid) }; return }
         if defaults.bool(forKey: "test-hold") { Task { await testHold(pid) }; return }
+        if defaults.bool(forKey: "test-cover") { Task { await testCover(pid) }; return }
+        if defaults.bool(forKey: "test-uncover") { Task { await testUncover(pid) }; return }
+        if defaults.bool(forKey: "test-held") { Task { await testHeld(pid) }; return }
+        if defaults.bool(forKey: "test-daily") { Task { await testDaily(pid) }; return }
+        if defaults.bool(forKey: "test-typing") { Task { await testTyping(pid) }; return }
         if defaults.bool(forKey: "test-exit") { Task { await testExit(pid) }; return }
         if defaults.bool(forKey: "test-peer") { Task { await testPeer(pid) }; return }
         if defaults.bool(forKey: "test-drag") { Task { await testDrag(pid) }; return }

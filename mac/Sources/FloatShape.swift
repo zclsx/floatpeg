@@ -25,6 +25,15 @@ enum FloatShape {
         return place
     }
 
+    static func restored(_ saved: CGRect, ratio: CGFloat, screens: [CGRect]) -> CGRect? {
+        let seen = screens.map { (screen: $0, part: $0.intersection(saved)) }.filter { $0.part.width >= 60 && $0.part.height >= 60 }
+        guard let screen = seen.max(by: { $0.part.width * $0.part.height < $1.part.width * $1.part.height })?.screen else { return nil }
+        let width = max(smallestWidth, min(saved.width, screen.width, screen.height / ratio)).rounded(.down)
+        let size = CGSize(width: width, height: (width * ratio).rounded(.down))
+        return CGRect(x: min(max(saved.minX, screen.minX), screen.maxX - size.width),
+                      y: min(max(saved.minY, screen.minY), screen.maxY - size.height), width: size.width, height: size.height)
+    }
+
     static func crop(of video: CGRect, in window: CGRect) -> CGRect? {
         guard window.insetBy(dx: -1, dy: -1).contains(video) else { return nil }
         return CGRect(x: (video.minX - window.minX) / window.width, y: (video.minY - window.minY) / window.height,

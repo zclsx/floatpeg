@@ -10,6 +10,7 @@ final class PinSession: Session {
     private var observer: NSObjectProtocol?
     private(set) var bounds = CGRect.zero
     private(set) var mirroring = false
+    var isConcealed = false { didSet { refresh() } }
     private var ended = false
     private var hasFrame = false
     private var restarts = 0
@@ -94,7 +95,7 @@ final class PinSession: Session {
             bounds = current
             panel.place(at: current)
         }
-        setMirroring(hasFrame && !target.isInUse)
+        setMirroring(hasFrame && !isConcealed && !target.isInUse)
     }
 
     private func setMirroring(_ on: Bool) {

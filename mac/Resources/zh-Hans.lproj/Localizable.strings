@@ -36,7 +36,7 @@
 "settings.pick" = "用鼠标点选窗口";
 "settings.login" = "登录时自动启动";
 "settings.record" = "按下新的快捷键";
-"settings.duplicate" = "两个快捷键不能相同";
+"settings.duplicate" = "快捷键不能重复";
 "settings.reset" = "恢复默认快捷键";
 "settings.version" = "版本 %@";
 "onboarding.title" = "设置 FloatPeg";
@@ -62,3 +62,7 @@
 "onboarding.restart" = "重新启动 FloatPeg";
 "settings.language" = "语言";
 "settings.system" = "跟随系统";
+"menu.show" = "显示浮窗";
+"menu.hide" = "暂时隐藏浮窗";
+"menu.videoPauses" = "整个屏幕被盖满时会暂停";
+"settings.hide" = "隐藏或显示浮窗";

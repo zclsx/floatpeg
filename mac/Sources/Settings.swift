@@ -10,6 +10,8 @@ struct Shortcut: Codable, Equatable {
     static let pin = Shortcut(keyCode: kVK_ANSI_T, flags: [.control, .option], key: "T")
     static let pick = Shortcut(keyCode: kVK_ANSI_P, flags: [.control, .option], key: "P")
 
+    static let hide = Shortcut(keyCode: kVK_ANSI_H, flags: [.control, .option], key: "H")
+
     init(keyCode: Int, flags: NSEvent.ModifierFlags, key: String) {
         self.keyCode = keyCode
         modifiers = flags.intersection([.control, .option, .shift, .command]).rawValue
@@ -56,6 +58,27 @@ enum Settings {
     static var pickShortcut: Shortcut {
         get { read("pickShortcut") ?? .pick }
         set { write(newValue, "pickShortcut") }
+    }
+
+    static var hideShortcut: Shortcut {
+        get { read("hideShortcut") ?? .hide }
+        set { write(newValue, "hideShortcut") }
+    }
+
+    static var shortcuts: [Shortcut] {
+        get { [pinShortcut, pickShortcut, hideShortcut] }
+        set { (pinShortcut, pickShortcut, hideShortcut) = (newValue[0], newValue[1], newValue[2]) }
+    }
+
+    #if TESTING
+    static let floatFrameKey = "floatFrameInTests"
+    #else
+    static let floatFrameKey = "floatFrame"
+    #endif
+
+    static var floatFrame: CGRect? {
+        get { UserDefaults.standard.string(forKey: floatFrameKey).map(NSRectFromString) }
+        set { UserDefaults.standard.set(newValue.map(NSStringFromRect), forKey: floatFrameKey) }
     }
 
     static let languages = ["zh-Hant": "繁體中文", "zh-Hans": "简体中文", "en": "English"]

@@ -4,13 +4,15 @@ import AppKit
 struct StatusMenuState {
     let pinned: TargetWindow?
     let pinnedPauses: Bool
+    let isVideo: Bool
+    let isConcealed: Bool
     let message: String?
 }
 
 @MainActor
 final class StatusMenu {
     struct Actions {
-        let toggle, pick, unpin, relaunch, openPermissions, settings, quit: () -> Void
+        let toggle, pick, unpin, conceal, relaunch, openPermissions, settings, quit: () -> Void
         let select: (WindowInfo) -> Void
     }
 
@@ -46,8 +48,10 @@ final class StatusMenu {
             rows.append(MenuRow(icon: icon(target.pid), title: pinned?.title.isEmpty == false ? pinned!.title : target.appName,
                                 detail: L("menu.pinned", target.appName), trailing: L("menu.unpin"), style: .pinned, tip: pinned?.fullName,
                                 action: closing(actions.unpin)))
+            rows.append(MenuRow(icon: symbol(state.isConcealed ? "eye" : "eye.slash"), title: L(state.isConcealed ? "menu.show" : "menu.hide"),
+                                trailing: Settings.hideShortcut.label, action: closing(actions.conceal)))
             if state.pinnedPauses {
-                rows.append(MenuRow(icon: symbol("exclamationmark.triangle.fill"), title: L("menu.pauses"), trailing: L("menu.fix"),
+                rows.append(MenuRow(icon: symbol("exclamationmark.triangle.fill"), title: L(state.isVideo ? "menu.videoPauses" : "menu.pauses"), trailing: L("menu.fix"),
                                     style: .warning, action: closing(actions.relaunch)))
             }
             rows.append(MenuRow.divider())
