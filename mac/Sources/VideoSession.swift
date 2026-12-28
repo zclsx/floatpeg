@@ -9,7 +9,7 @@ final class VideoSession: Session {
     private var sight: WebVideo.Sight
     private var missingSince: Date?
     private let onEnd: (String?) -> Void
-    private let capture = WindowCapture()
+    private let capture = WindowCapture(includesChildren: false)
     private(set) var panel: VideoPanel!
     private var timer: Timer?
     private var observer: NSObjectProtocol?
@@ -21,15 +21,16 @@ final class VideoSession: Session {
     private(set) var surface: IOSurface?
     private(set) var visible = false
     private static let patience: TimeInterval = 3
+    private static let settling: TimeInterval = 2
+    private static let restingInterval: TimeInterval = 0.45
     private var lastFrame: CGRect
     private var ended = false
-    private var hidden: HiddenWindow?
-    private var returning: HiddenWindow?
+    private var hiding: Hiding
+    private var lastTick = ProcessInfo.processInfo.systemUptime
+    private var lastInput = 0.0
     private var primed = false
-    private var exposedSince: Date?
-    private var floating = true
-    private var inUse: Bool
-    private var returnDeadline = Date.distantPast
+    private var loan = FocusLoan()
+    private var lender: TargetWindow?
     private var restarts = 0
 
     init?(target: TargetWindow, video: WebVideo, onEnd: @escaping (String?) -> Void) {
@@ -42,7 +43,7 @@ final class VideoSession: Session {
         self.onEnd = onEnd
         self.bounds = bounds
         captured = bounds.size
-        inUse = target.isInUse
+        hiding = Hiding(inUse: target.isInUse)
         panel = VideoPanel(actions: self, frame: ScreenSpace.flip(video.frame))
     }
 
@@ -51,10 +52,18 @@ final class VideoSession: Session {
         capture.onStop = { [weak self] error in self?.captureStopped(error) }
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if app?.processIdentifier == self.target.pid { self.returnFocus() }
+                self.refresh()
+            }
         }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.beat() }
+        }
+        timer.tolerance = 0.02
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         refresh()
@@ -67,8 +76,8 @@ final class VideoSession: Session {
         ended = true
         timer?.invalidate()
         if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-        if let home = (hidden ?? returning)?.home { target.move(to: home) }
-        HiddenWindow.recover()
+        returnFocus()
+        carry(hiding.end(on: .current))
         capture.stop()
         panel.orderOut(nil)
         Log.write("video unpin \(message ?? "")")
@@ -81,14 +90,30 @@ final class VideoSession: Session {
         draw()
     }
 
+    private func beat() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let resting = hiding.isAway && steady && now - lastInput > Self.settling
+        if resting, now - lastTick < Self.restingInterval { return }
+        refresh()
+    }
+
     private func refresh() {
         guard !ended else { return }
         guard let current = target.bounds else { return waitForWindow() }
         missingSince = nil
-        followFocus()
-        if let hidden { return stayHidden(hidden, current) }
-        if let returning {
-            guard comeHome(returning, from: current) else { return }
+        let now = ProcessInfo.processInfo.systemUptime, isFull = target.isFullScreen
+        let isFocused = target.isInUse, inUse = loan.counts(inUse: isFocused, at: now)
+        if isFocused, loan.isReturning { lender?.focus() }
+        carry(hiding.tick(current, isFull: isFull, inUse: inUse, elapsed: now - lastTick, on: .current))
+        lastTick = now
+        if isReturning {
+            if isFull { setVisible(false) }
+            return
+        }
+        if hiding.isAway {
+            bounds = current
+            look()
+            return setVisible(true)
         }
         if current != bounds {
             bounds = current
@@ -100,63 +125,32 @@ final class VideoSession: Session {
             }
         }
         look()
-        setVisible(floating && sight != .away)
+        showIfReady()
     }
 
-    private func followFocus() {
-        let now = target.isInUse
-        defer { inUse = now }
-        if now, !inUse, floating { return giveBack() }
-        if !now, Date() > returnDeadline { floating = true }
-    }
+    private func showIfReady() { setVisible(hiding.floating && sight != .away && !panel.isBlank) }
 
-    private func giveBack() {
-        floating = false
-        returnDeadline = Date().addingTimeInterval(1)
-        guard let hidden else { return }
-        self.hidden = nil
-        returning = hidden
-        target.move(to: hidden.home)
-    }
+    private var isReturning: Bool { if case .returning = hiding.place { true } else { false } }
 
-    private func comeHome(_ window: HiddenWindow, from current: CGRect) -> Bool {
-        if window.isFullScreen(current) {
-            setVisible(false)
-            return false
-        }
-        guard HiddenWindow.isReachable(current) else {
-            target.move(to: window.home)
-            return false
-        }
-        returning = nil
-        HiddenWindow.recover()
-        return true
-    }
-
-    private func stayHidden(_ hidden: HiddenWindow, _ current: CGRect) {
-        bounds = current
-        if hidden.isFullScreen(current) { return videoReturned() }
-        if !HiddenWindow.isReachable(current) {
-            exposedSince = nil
-        } else {
-            let since = exposedSince ?? Date()
-            exposedSince = since
-            if Date().timeIntervalSince(since) > 1.5 {
-                exposedSince = nil
-                hidden.putAway()
+    private func carry(_ orders: [Hiding.Order]) {
+        for order in orders {
+            switch order {
+            case .putAway(let home): HiddenWindow.putAway(target, home: home)
+            case .move(let origin): target.move(to: origin)
+            case .focus: target.bringToFront()
+            case .settle: HiddenWindow.release()
             }
         }
-        look()
-        setVisible(true)
     }
 
     private func hideWindow() {
-        guard floating, hidden == nil, returning == nil, !ended, let frame = sight.frame,
-              let away = HiddenWindow(target, bounds: bounds) else { return }
+        guard !ended, hiding.floating, !hiding.isAway, let frame = sight.frame else { return }
+        let orders = hiding.hide(bounds, isFull: target.isFullScreen, known: HiddenWindow.home(of: target.id), on: .current)
+        guard hiding.isAway else { return }
         if !panel.adjusted { panel.setFrame(ScreenSpace.flip(frame), display: true) }
-        hidden = away
         primed = false
-        Log.write("video window hidden home=\(away.home)")
+        Log.write("video window hidden home=\(bounds.origin)")
+        carry(orders)
     }
 
     private func waitForWindow() {
@@ -169,7 +163,7 @@ final class VideoSession: Session {
     private func look() {
         guard !looking else { return }
         looking = true
-        let video = video, target = target, bounds = bounds, last = lastFrame, away = hidden != nil
+        let video = video, target = target, bounds = bounds, last = lastFrame, away = hiding.isAway
         watcher.async { [weak self] in
             var found = video
             var sight = away ? video.frameInsidePage().map { .clear($0) } ?? .away : video.look(in: target.id, of: target.pid)
@@ -185,16 +179,19 @@ final class VideoSession: Session {
 
     private func update(_ video: WebVideo, _ latest: WebVideo.Sight, seenIn window: CGRect?) {
         looking = false
-        guard !ended, returning == nil else { return }
+        guard !ended, !isReturning else { return }
         guard let window else { return steady = false }
         let previous = sight
         steady = latest == .away || (latest.frame == previous.frame && window == seenBounds)
-        if !steady, let old = previous.frame, offset(latest.frame, window) != offset(old, seenBounds) { panel.clear() }
+        if !steady, let old = previous.frame, offset(latest.frame, window) != offset(old, seenBounds) {
+            panel.clear()
+            if !hiding.isAway { setVisible(false) }
+        }
         seenBounds = window
         self.video = video
         if case .unknown(let frame) = latest, sight == .away, frame == lastFrame { return }
         sight = latest
-        if hidden == nil, case .clear(let frame) = latest { lastFrame = frame }
+        if !hiding.isAway, case .clear(let frame) = latest { lastFrame = frame }
         draw()
     }
 
@@ -208,19 +205,16 @@ final class VideoSession: Session {
         guard steady, bounds == seenBounds, let surface, matches(surface), let area = currentCrop() else { return }
         crop = area
         panel.show(surface, crop: area)
+        if !hiding.isAway, !isReturning { showIfReady() }
         hideWindow()
-        if hidden != nil { panel.fit(CGSize(width: area.width * bounds.width, height: area.height * bounds.height)) }
+        if hiding.isAway { panel.fit(CGSize(width: area.width * bounds.width, height: area.height * bounds.height)) }
     }
 
     private func matches(_ surface: IOSurface) -> Bool {
         abs(CGFloat(surface.width) / CGFloat(surface.height) - bounds.width / bounds.height) < 0.01
     }
 
-    private func currentCrop() -> CGRect? {
-        guard let frame = sight.frame, bounds.insetBy(dx: -1, dy: -1).contains(frame) else { return nil }
-        return CGRect(x: (frame.minX - bounds.minX) / bounds.width, y: (frame.minY - bounds.minY) / bounds.height,
-                      width: frame.width / bounds.width, height: frame.height / bounds.height)
-    }
+    private func currentCrop() -> CGRect? { sight.frame.flatMap { FloatShape.crop(of: $0, in: bounds) } }
 
     private func setVisible(_ on: Bool) {
         guard on != visible else { return }
@@ -257,28 +251,54 @@ extension VideoSession: VideoPanelDelegate {
     private func prime() {
         guard !primed, let point = point(at: CGPoint(x: 0.5, y: 0.5)) else { return }
         primed = true
+        borrowFocus()
+        press(at: point)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, !ended, !panel.isKeyWindow else { return }
+            returnFocus()
+        }
+    }
+
+    private func borrowFocus() {
+        let sibling = target.focusedSibling
+        if loan.owner == nil { lender = sibling }
+        loan.take(from: sibling?.id)
+        if sibling != nil, let point = point(at: CGPoint(x: 0.5, y: 0.5)) { press(at: point) }
+    }
+
+    private func press(at point: CGPoint) {
         target.sendMouse(.leftMouseDown, at: point)
         target.sendMouse(.leftMouseUp, at: CGPoint(x: point.x, y: 4))
     }
 
+    private func returnFocus() {
+        if loan.giveBack(at: ProcessInfo.processInfo.systemUptime) { lender?.focus() }
+    }
+
     func videoMouse(_ type: CGEventType, at place: CGPoint) {
-        guard hidden != nil, let point = point(at: place) else { return }
+        guard hiding.isAway, let point = point(at: place) else { return }
+        if type != .leftMouseDragged { lastInput = ProcessInfo.processInfo.systemUptime }
         prime()
+        if type == .leftMouseDown { borrowFocus() }
         target.sendMouse(type, at: point)
     }
 
     func videoKey(_ event: NSEvent) {
-        guard hidden != nil, sight != .away, let event = event.cgEvent?.copy() else { return }
+        guard hiding.isAway, sight != .away, let event = event.cgEvent?.copy() else { return }
+        lastInput = ProcessInfo.processInfo.systemUptime
         target.send(event)
     }
 
     private func point(at place: CGPoint) -> CGPoint? {
         guard sight != .away, let crop else { return nil }
-        return CGPoint(x: (crop.minX + place.x * crop.width) * bounds.width, y: (crop.minY + place.y * crop.height) * bounds.height)
+        return FloatShape.point(at: place, in: crop, of: bounds.size)
     }
 
+    func videoLeft() { returnFocus() }
+
     func videoReturned() {
-        giveBack()
+        loan = FocusLoan()
+        carry(hiding.giveBack(on: .current))
         target.bringToFront()
         refresh()
     }

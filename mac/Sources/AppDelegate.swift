@@ -98,9 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return error
     }
 
-    private func select(_ window: WindowInfo, video: WebVideo? = nil) {
+    func select(_ window: WindowInfo, video: WebVideo? = nil) {
         message = nil
-        if video == nil, window.id == session?.target.id { session?.end(nil); return }
+        if video == nil, let pinned = session as? PinSession, pinned.target.id == window.id { return pinned.end(nil) }
         guard isAuthorized() else { return }
         guard let target = TargetWindow.find(window) else { return fail(L("error.cannotPin")) }
         pin(target, video: video)

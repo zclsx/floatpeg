@@ -16,6 +16,11 @@ extension AppDelegate {
         let pid = pid_t(defaults.integer(forKey: "test-pin"))
         guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return }
         if defaults.bool(forKey: "test-pick") { return testPick(pid) }
+        if let folder = defaults.string(forKey: "test-full") { Task { await testFull(pid, folder: folder) }; return }
+        if defaults.bool(forKey: "test-reselect") { Task { await testReselect(pid) }; return }
+        if defaults.bool(forKey: "test-hold") { Task { await testHold(pid) }; return }
+        if defaults.bool(forKey: "test-exit") { Task { await testExit(pid) }; return }
+        if defaults.bool(forKey: "test-peer") { Task { await testPeer(pid) }; return }
         if defaults.bool(forKey: "test-drag") { Task { await testDrag(pid) }; return }
         if let folder = defaults.string(forKey: "test-controls") { Task { await testControls(pid, folder: folder) }; return }
         if let folder = defaults.string(forKey: "test-video") { Task { await testVideo(pid, folder: folder) }; return }

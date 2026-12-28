@@ -1,51 +1,51 @@
 import AppKit
 
 @MainActor
-struct HiddenWindow {
+enum HiddenWindow {
     #if TESTING
-    private static let key = "hiddenWindowInTests"
+    private static let key = "hiddenWindowsInTests"
     #else
-    private static let key = "hiddenWindow"
+    private static let key = "hiddenWindows"
     #endif
-    let target: TargetWindow
-    let home: CGPoint
-    private let size: CGSize
+    private static var records = HiddenRecords(UserDefaults.standard.array(forKey: key) as? [[Int]] ?? [])
+    private static var retrying = false
 
-    init?(_ target: TargetWindow, bounds: CGRect) {
-        guard Self.isReachable(bounds) else { return nil }
-        self.target = target
-        home = bounds.origin
-        size = bounds.size
-        putAway()
+    static func home(of id: CGWindowID) -> Home? { records.all[id]?.home }
+
+    static func putAway(_ target: TargetWindow, home: Home) {
+        records.hold(target.id, pid: target.pid, home: home)
+        save()
+        target.move(to: Screens.current.corner)
     }
 
-    func putAway() {
-        UserDefaults.standard.set([Int(target.id), Int(target.pid), Int(home.x), Int(home.y)], forKey: Self.key)
-        let edge = NSScreen.screens.map { ScreenSpace.flip($0.frame) }.max { $0.maxX < $1.maxX } ?? .zero
-        target.move(to: CGPoint(x: edge.maxX - 1, y: edge.maxY - 1))
+    static func release() {
+        records.release()
+        recover()
     }
 
-    func isFullScreen(_ bounds: CGRect) -> Bool { bounds.size != size && Self.fillsScreen(bounds) }
-
-    static func fillsScreen(_ bounds: CGRect) -> Bool { NSScreen.screens.contains { $0.frame.size == bounds.size } }
-
-    static func isReachable(_ bounds: CGRect) -> Bool {
-        NSScreen.screens.contains { screen in
-            let seen = ScreenSpace.flip(screen.frame).intersection(bounds)
-            return seen.width >= 60 && seen.height >= 60
+    static func recover(isRetry: Bool = false) {
+        for id in records.waiting {
+            guard let record = records.all[id] else { continue }
+            let target = TargetWindow.find(id: id, pid: record.pid, appName: "")
+            guard let origin = records.rescue(id, ScreenSpace.bounds(of: id), isFull: target?.isFullScreen ?? false, isRetry: isRetry, on: .current) else { continue }
+            target?.move(to: origin)
+            Log.write("bringing back window=\(id)")
+        }
+        save()
+        guard !records.waiting.isEmpty, !retrying else { return }
+        retrying = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            retrying = false
+            recover(isRetry: true)
         }
     }
 
-    static func recover() {
-        guard let saved = UserDefaults.standard.array(forKey: key) as? [Int], saved.count == 4 else { return }
-        let id = CGWindowID(saved[0])
-        let bounds = ScreenSpace.bounds(of: id)
-        if let bounds, fillsScreen(bounds) { return }
-        guard let bounds, !isReachable(bounds) else {
-            return UserDefaults.standard.removeObject(forKey: key)
-        }
-        TargetWindow.find(id: id, pid: pid_t(saved[1]), appName: "")?.move(to: CGPoint(x: saved[2], y: saved[3]))
-        Log.write("bringing back window=\(id)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { recover() }
+    private static func save() {
+        let saved = records.saved
+        if saved.isEmpty { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(saved, forKey: key) }
     }
+}
+
+extension Screens {
+    static var current: Screens { Screens(frames: NSScreen.screens.map { ScreenSpace.flip($0.frame) }) }
 }

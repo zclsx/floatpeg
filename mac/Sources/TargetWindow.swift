@@ -45,6 +45,23 @@ struct TargetWindow {
         return Self.string(window, kAXSubroleAttribute) != kAXStandardWindowSubrole
     }
 
+    var focusedSibling: TargetWindow? {
+        guard let window = Self.focusedWindow(of: appElement), let focused = Self.windowID(of: window), focused != id,
+              Self.string(window, kAXSubroleAttribute) == kAXStandardWindowSubrole else { return nil }
+        return TargetWindow(id: focused, pid: pid, appName: appName, appElement: appElement, element: window)
+    }
+
+    func focus() { AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue) }
+
+    var isFullScreen: Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value) == .success && value as? Bool == true
+    }
+
+    #if TESTING
+    func setFullScreen(_ on: Bool) { AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, on as CFBoolean) }
+    #endif
+
     func move(to origin: CGPoint) {
         var origin = origin
         guard let value = AXValueCreate(.cgPoint, &origin) else { return }
@@ -76,7 +93,7 @@ struct TargetWindow {
     }
 
     func bringToFront() {
-        AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        focus()
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }

@@ -22,6 +22,11 @@ struct WebVideo {
     private let container: AXUIElement
     private let page: AXUIElement
     let frame: CGRect
+    private let memory = Memory()
+
+    private final class Memory: @unchecked Sendable {
+        var seen: (video: CGRect, page: CGRect, player: CGRect)?
+    }
 
     static func at(_ point: CGPoint, pid: pid_t) -> WebVideo? {
         let app = AXUIElementCreateApplication(pid)
@@ -42,8 +47,11 @@ struct WebVideo {
     func frameInsidePage() -> CGRect? {
         guard let frame = Self.frame(of: element), let area = Self.frame(of: page),
               frame.width >= 40, frame.height >= 40, area.insetBy(dx: -2, dy: -2).contains(frame) else { return nil }
-        let player = Self.player(around: element, frame)
-        return area.insetBy(dx: -2, dy: -2).contains(player) ? player : frame
+        if let seen = memory.seen, seen.video == frame, seen.page == area { return seen.player }
+        let outer = Self.player(around: element, frame)
+        let player = area.insetBy(dx: -2, dy: -2).contains(outer) ? outer : frame
+        memory.seen = (frame, area, player)
+        return player
     }
 
     private static func player(around element: AXUIElement, _ video: CGRect) -> CGRect {
@@ -52,16 +60,10 @@ struct WebVideo {
             guard let parent = value(current, kAXParentAttribute) else { break }
             current = parent as! AXUIElement
             guard role(of: current) != "AXWebArea" else { break }
-            guard isVideo(current), let frame = frame(of: current), hasBars(frame, beside: video) else { continue }
+            guard isVideo(current), let frame = frame(of: current), FloatShape.isPlayer(frame, around: video) else { continue }
             player = player.union(frame)
         }
         return player
-    }
-
-    private static func hasBars(_ player: CGRect, beside video: CGRect) -> Bool {
-        abs(player.midX - video.midX) < 2 && abs(player.midY - video.midY) < 2
-            && (abs(player.height - video.height) < 2 || abs(player.width - video.width) < 2)
-            && player.width * player.height <= video.width * video.height * 2
     }
 
     func look(in window: CGWindowID, of pid: pid_t) -> Sight {

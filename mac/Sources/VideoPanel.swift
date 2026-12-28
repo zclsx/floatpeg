@@ -4,6 +4,7 @@ import AppKit
 protocol VideoPanelDelegate: AnyObject {
     func videoMouse(_ type: CGEventType, at place: CGPoint)
     func videoKey(_ event: NSEvent)
+    func videoLeft()
     func videoReturned()
     func videoClosed()
 }
@@ -12,6 +13,7 @@ final class VideoPanel: NSPanel {
     static let cornerRadius: CGFloat = 10
     var adjusted = false
     fileprivate(set) var ratio: CGFloat
+    var isBlank: Bool { notice.isHidden && picture.contents == nil }
     private let picture = CALayer()
     private let notice = NSTextField(labelWithString: L("video.loading"))
 
@@ -71,10 +73,8 @@ final class VideoPanel: NSPanel {
 
     func fit(_ size: CGSize) {
         ratio = size.height / size.width
-        let height = (frame.width * ratio).rounded()
-        guard abs(frame.height - height) > 1, (contentView as? VideoView)?.isPressed == false else { return }
-        var place = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: height)
-        if let top = screen?.visibleFrame.maxY, frame.maxY <= top { place.origin.y = min(place.minY, top - height) }
+        guard (contentView as? VideoView)?.isPressed == false,
+              let place = FloatShape.fitted(frame, ratio: ratio, top: screen?.visibleFrame.maxY) else { return }
         setFrame(place, display: true)
     }
 
@@ -89,9 +89,7 @@ final class VideoPanel: NSPanel {
 }
 
 final class VideoView: NSView {
-    private static let smallestWidth: CGFloat = 200
-    private static let gripReach: CGFloat = 46
-    private static let controlsHeight: CGFloat = 0.16
+    private static let nudge: CGFloat = 4
     private static let keys: Set<UInt16> = [38, 40, 37, 46, 49, 123, 124]
     private weak var actions: VideoPanelDelegate?
     private let picture: CALayer
@@ -99,13 +97,11 @@ final class VideoView: NSView {
     private var buttons: ControlPlate?
     private var grip: ControlPlate?
     private var gripGlyph: ControlGlyph?
-    private var press: (event: NSEvent, mouse: CGPoint, frame: CGRect, part: Part)?
+    private var press: (event: NSEvent, mouse: CGPoint, frame: CGRect, part: FloatShape.Part)?
     private let drag = WindowDrag()
     private var resizing: CADisplayLink?
-    private var nextFrame: CGRect?
     private var moved = false
     var isPressed: Bool { press != nil || drag.isActive }
-    private enum Part { case picture, controls, corner }
 
     init(actions: VideoPanelDelegate, picture: CALayer) {
         self.actions = actions
@@ -144,11 +140,17 @@ final class VideoView: NSView {
     }
     override func mouseEntered(with event: NSEvent) {
         showControls(true)
-        send(.leftMouseDragged, event)
+        let point = convert(event.locationInWindow, from: nil)
+        send(.leftMouseDragged, at: CGPoint(x: point.x + (point.x < bounds.midX ? Self.nudge : -Self.nudge), y: point.y))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, let window, !isPressed else { return }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if bounds.contains(point) { send(.leftMouseDragged, at: point) }
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
-        gripGlyph?.isHovered = part(at: event.locationInWindow) == .corner
+        gripGlyph?.isHovered = FloatShape.part(at: event.locationInWindow, in: bounds.size) == .corner
         send(.leftMouseDragged, event)
     }
 
@@ -160,6 +162,7 @@ final class VideoView: NSView {
     private func leave() {
         showControls(false)
         (window as? VideoPanel)?.releaseKeyboard()
+        actions?.videoLeft()
     }
 
     private func showControls(_ on: Bool) {
@@ -190,18 +193,16 @@ final class VideoView: NSView {
     }
 
     private func send(_ type: CGEventType, _ event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        actions?.videoMouse(type, at: CGPoint(x: min(1, max(0, point.x / bounds.width)), y: min(1, max(0, 1 - point.y / bounds.height))))
+        send(type, at: convert(event.locationInWindow, from: nil))
     }
 
-    private func part(at point: CGPoint) -> Part {
-        if point.x > bounds.maxX - Self.gripReach, point.y > bounds.maxY - Self.gripReach { return .corner }
-        return point.y < bounds.height * Self.controlsHeight ? .controls : .picture
+    private func send(_ type: CGEventType, at point: CGPoint) {
+        actions?.videoMouse(type, at: FloatShape.place(of: point, in: bounds.size))
     }
 
     override func mouseDown(with event: NSEvent) {
         guard let window, !drag.isActive else { return }
-        let part = part(at: event.locationInWindow)
+        let part = FloatShape.part(at: event.locationInWindow, in: bounds.size)
         press = (event, window.convertPoint(toScreen: event.locationInWindow), window.frame, part)
         moved = false
         gripGlyph?.isPressed = part == .corner
@@ -221,22 +222,21 @@ final class VideoView: NSView {
             self.press = nil
             return drag.begin(window, with: press.event) { [weak self] _ in self?.leaveIfOutside() }
         }
-        let ratio = window.ratio
-        let largest = window.screen?.visibleFrame.width ?? .greatestFiniteMagnitude
-        let width = min(largest, max(Self.smallestWidth, press.frame.width + max(move.x, move.y / ratio))).rounded()
-        nextFrame = CGRect(x: press.frame.minX, y: press.frame.minY, width: width, height: (width * ratio).rounded())
         guard resizing == nil else { return }
         resizing = displayLink(target: self, selector: #selector(applyFrame))
         resizing?.add(to: .main, forMode: .common)
     }
 
     @objc private func applyFrame() {
-        guard let nextFrame else { return }
-        self.nextFrame = nil
-        window?.setFrame(nextFrame, display: false)
+        guard let window = window as? VideoPanel, let press else { return }
+        let mouse = NSEvent.mouseLocation, largest = window.screen?.visibleFrame.width ?? .greatestFiniteMagnitude
+        let move = CGPoint(x: mouse.x - press.mouse.x, y: mouse.y - press.mouse.y)
+        let frame = FloatShape.resized(press.frame, by: move, ratio: window.ratio, largest: largest)
+        if frame != window.frame { window.setFrame(frame, display: false) }
     }
 
     private func finishResizing() {
+        guard resizing != nil else { return }
         applyFrame()
         resizing?.invalidate()
         resizing = nil
@@ -244,8 +244,8 @@ final class VideoView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard let press else { return }
-        self.press = nil
         finishResizing()
+        self.press = nil
         gripGlyph?.isPressed = false
         if press.part == .picture, !moved { send(.leftMouseDown, event) }
         if press.part == .controls || (press.part == .picture && !moved) { send(.leftMouseUp, event) }

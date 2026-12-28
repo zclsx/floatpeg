@@ -6,7 +6,10 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var onStop: ((Error) -> Void)?
     private var stream: SCStream?
     private var scale: CGFloat = 2
+    private let includesChildren: Bool
     private let queue = DispatchQueue(label: "floatpeg.capture", qos: .userInteractive)
+
+    init(includesChildren: Bool = true) { self.includesChildren = includesChildren }
 
     private static func find(_ windowID: CGWindowID) async throws -> SCWindow? {
         for onScreenOnly in [true, false] {
@@ -54,6 +57,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         configuration.backgroundColor = .clear
+        if #available(macOS 14.2, *) { configuration.includeChildWindows = includesChildren }
         return configuration
     }
 

@@ -66,7 +66,7 @@ extension AppDelegate {
         Log.write("vt theater-off panel=\(panel.frame)")
         mark("fullscreen"); await click(at(0.965, 0.96)); await wait(2.5)
         Log.write("vt fullscreen window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")")
-        if let bounds = target.bounds, HiddenWindow.fillsScreen(bounds) { await press(53); await wait(2.5) }
+        if target.isFullScreen { await press(53); await wait(2.5) }
         Log.write("vt after-fullscreen window=\(target.bounds ?? .zero) visible=\((session as? VideoSession)?.visible ?? false)")
         mark("grip-tip"); mouse(.mouseMoved, at(0.96, 0.08)); await wait(3)
         await capture(panel.frame.insetBy(dx: -90, dy: -40), to: "\(folder)/c-grip.png")
@@ -96,6 +96,193 @@ extension AppDelegate {
         session?.end(nil)
         Log.write("vt closed window=\(target.bounds ?? .zero)")
         Log.write("vt done controls")
+        NSApp.terminate(nil)
+    }
+
+    func testFull(_ pid: pid_t, folder: String) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let home = window.bounds, work = NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))
+        func see(_ point: CGPoint) async -> WebVideo? {
+            for _ in 0..<5 { _ = WebVideo.at(point, pid: pid); await wait(0.1) }
+            return WebVideo.at(point, pid: pid)
+        }
+        func state(_ name: String) {
+            let video = session as? VideoSession
+            Log.write("vt \(name) window=\(target.bounds ?? .zero) full=\(target.isFullScreen) panel=\(video.map { ScreenSpace.flip($0.panel.frame) } ?? .zero) crop=\(video?.crop ?? .zero) visible=\(video?.visible ?? false)")
+        }
+        guard let video = await see(CGPoint(x: home.minX + 400, y: home.minY + 400)) else { return Log.write("vt done no-video") }
+        pin(target, video: video)
+        await wait(1)
+        work?.activate(options: [])
+        await wait(3)
+        state("hidden")
+        if let panel = (session as? VideoSession)?.panel {
+            let frame = ScreenSpace.flip(panel.frame), start = ScreenSpace.mouse
+            func move(_ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+            for index in 1...4 {
+                move(CGPoint(x: frame.maxX + 60, y: frame.maxY + 60)); await wait(3.6)
+                Log.write("vt mark re-enter-\(index) ms=\(Int(Date().timeIntervalSince1970 * 1000)) front= key=false")
+                move(CGPoint(x: frame.minX + 300, y: frame.minY + 200)); await wait(0.5)
+            }
+            Log.write("vt mark re-enter-end ms=\(Int(Date().timeIntervalSince1970 * 1000)) front= key=false")
+            move(start)
+        }
+        (session as? VideoSession)?.videoReturned()
+        await wait(2)
+        target.setFullScreen(true)
+        await wait(3)
+        guard let again = await see(CGPoint(x: 500, y: 500)) else { target.setFullScreen(false); return Log.write("vt done no-video-in-full") }
+        await capture(ScreenSpace.flip(again.frame), to: "\(folder)/full-before.png")
+        pin(target, video: again)
+        await wait(2)
+        state("full-pinned")
+        if let panel = (session as? VideoSession)?.panel { await capture(panel.frame, to: "\(folder)/full-pinned.png") }
+        target.setFullScreen(false)
+        await wait(3)
+        work?.activate(options: [])
+        await wait(3)
+        state("left-full")
+        target.setFullScreen(true)
+        await wait(4)
+        state("full-while-hidden")
+        session?.end(nil)
+        await wait(1)
+        target.setFullScreen(false)
+        await wait(3)
+        Log.write("vt back-home=\(target.bounds == home) window=\(target.bounds ?? .zero)")
+        Log.write("vt done full")
+        NSApp.terminate(nil)
+    }
+
+    func testReselect(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+        for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+        guard let video = WebVideo.at(probe, pid: pid) else { return Log.write("vt done no-video") }
+        pin(target, video: video)
+        await wait(1)
+        NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))?.activate(options: [])
+        await wait(3)
+        let hidden = target.bounds?.origin != window.bounds.origin
+        (session as? VideoSession)?.videoReturned()
+        await wait(2)
+        select(window)
+        await wait(1)
+        let whole = (session as? PinSession)?.target.id == window.id, home = target.bounds?.origin == window.bounds.origin
+        select(window)
+        await wait(0.5)
+        Log.write("vt reselect hidden=\(hidden) whole=\(whole) home=\(home) thenUnpinned=\(session == nil)")
+        Log.write("vt done reselect")
+        NSApp.terminate(nil)
+    }
+
+    func testHold(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+        for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+        guard let video = WebVideo.at(probe, pid: pid) else { return Log.write("vt done no-video") }
+        pin(target, video: video)
+        await wait(1)
+        NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))?.activate(options: [])
+        await wait(3)
+        Log.write("vt holding visible=\((session as? VideoSession)?.visible ?? false) window=\(target.bounds?.origin ?? .zero)")
+        await wait(22)
+        session?.end(nil)
+        await wait(1)
+        Log.write("vt done hold window=\(target.bounds?.origin ?? .zero)")
+        NSApp.terminate(nil)
+    }
+
+    func testExit(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        guard let window = WindowInfo.visible().last(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let work = NSRunningApplication(processIdentifier: pid_t(UserDefaults.standard.integer(forKey: "test-work")))
+        for round in 1...5 {
+            target.bringToFront()
+            await wait(0.8)
+            target.setFullScreen(true)
+            await wait(2.5)
+            let probe = CGPoint(x: 500, y: 500)
+            for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+            guard let video = WebVideo.at(probe, pid: pid) else { target.setFullScreen(false); return Log.write("vt done no-video") }
+            pin(target, video: video)
+            await wait(1.5)
+            target.setFullScreen(false)
+            await wait(0.05)
+            work?.activate(options: [])
+            var blank = 0.0, hidden = 0.0, last = Date()
+            let began = last
+            while Date().timeIntervalSince(began) < 3.5 {
+                await wait(0.008)
+                let now = Date(), step = now.timeIntervalSince(last)
+                last = now
+                guard let session = session as? VideoSession else { break }
+                if !session.visible { hidden += step } else if session.panel.isBlank { blank += step }
+            }
+            let shown = (session as? VideoSession)?.visible ?? false
+            session?.end(nil)
+            await wait(1)
+            Log.write("vt exit-\(round) blank=\(Int(blank * 1000))ms hidden=\(Int(hidden * 1000))ms shown=\(shown) home=\(target.bounds == window.bounds)")
+        }
+        Log.write("vt done exit")
+        NSApp.terminate(nil)
+    }
+
+    func testPeer(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        func see(_ window: WindowInfo) async -> WebVideo? {
+            let probe = CGPoint(x: window.bounds.minX + 400, y: window.bounds.minY + 400)
+            for _ in 0..<5 { _ = WebVideo.at(probe, pid: pid); await wait(0.1) }
+            return WebVideo.at(probe, pid: pid)
+        }
+        let windows = WindowInfo.visible().filter { $0.pid == pid }
+        guard windows.count == 2, let peer = TargetWindow.find(windows[0]), let target = TargetWindow.find(windows[1]) else { return Log.write("vt done windows=\(windows.count)") }
+        target.bringToFront()
+        await wait(1)
+        guard let video = await see(windows[1]) else { return Log.write("vt done no-video") }
+        let start = ScreenSpace.mouse
+        func mouse(_ type: CGEventType, _ point: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap) }
+        func mark(_ name: String) { Log.write("vt mark \(name) ms=\(Int(Date().timeIntervalSince1970 * 1000)) front= key=\((session as? VideoSession)?.panel.isKeyWindow ?? false)") }
+        func state(_ name: String) {
+            let focus = TargetWindow.focused()?.id
+            Log.write("vt \(name) focus=\(focus == peer.id ? "peer" : focus == target.id ? "VIDEO" : "other") visible=\((session as? VideoSession)?.visible ?? false) hidden=\(target.bounds?.origin != windows[1].bounds.origin)")
+        }
+        func press(_ code: CGKeyCode) async { for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap); await wait(0.03) }; await wait(0.5) }
+        pin(target, video: video)
+        await wait(1)
+        peer.bringToFront()
+        await wait(3)
+        state("watching")
+        guard let panel = (session as? VideoSession)?.panel else { return Log.write("vt done no-session") }
+        let frame = ScreenSpace.flip(panel.frame), inside = CGPoint(x: frame.minX + 300, y: frame.minY + 200)
+        let outside = CGPoint(x: frame.maxX + 60, y: frame.maxY + 60)
+        mark("peer-hover"); mouse(.mouseMoved, outside); await wait(0.3); mouse(.mouseMoved, inside); await wait(0.6); state("hover"); await wait(1.5); state("hover-later")
+        if (session as? VideoSession)?.visible == true {
+            mark("peer-click"); mouse(.leftMouseDown, inside); await wait(0.05); mouse(.leftMouseUp, inside); await wait(0.6); state("click"); await wait(1.5); state("click-later")
+        }
+        if (session as? VideoSession)?.visible == true {
+            mark("peer-right"); await press(124); state("right")
+            mark("peer-space"); await press(49); state("space")
+            mark("peer-leave"); mouse(.mouseMoved, outside); await wait(0.5); state("leave")
+            mark("peer-typed"); await press(0); state("typed")
+            peer.setFullScreen(true); await wait(2.5); state("peer-full")
+            mark("peer-full-hover"); mouse(.mouseMoved, inside); await wait(0.6); state("full-hover")
+            mark("peer-full-click"); mouse(.leftMouseDown, inside); await wait(0.05); mouse(.leftMouseUp, inside); await wait(0.6); state("full-click"); Log.write("vt peer-shown-after-click=\(WindowInfo.visible().contains { $0.id == peer.id })")
+            mark("peer-full-leave"); mouse(.mouseMoved, outside); await wait(0.5); state("full-leave")
+            Log.write("vt peer-still-shown=\(WindowInfo.visible().contains { $0.id == peer.id })")
+            peer.setFullScreen(false); await wait(2.5); state("left-full")
+            NSRunningApplication.current.activate(options: []); NSApp.activate(ignoringOtherApps: true); await wait(1)
+            mark("back-hover"); mouse(.mouseMoved, inside); await wait(0.5); mouse(.leftMouseDown, inside); await wait(0.05); mouse(.leftMouseUp, inside); await wait(0.5); mouse(.mouseMoved, outside); await wait(0.5)
+            NSRunningApplication(processIdentifier: pid)?.activate(options: []); await wait(1.5); state("switched-back")
+        }
+        mark("peer-end"); mouse(.mouseMoved, start)
+        session?.end(nil)
+        await wait(1)
+        Log.write("vt back-home=\(target.bounds == windows[1].bounds)")
+        Log.write("vt done peer")
         NSApp.terminate(nil)
     }
 
@@ -219,7 +406,7 @@ extension AppDelegate {
         await wait(2)
         session.videoClosed()
         await wait(1)
-        Log.write("vt closed window=\(target.bounds?.origin ?? .zero) saved=\(UserDefaults.standard.array(forKey: "hiddenWindowInTests") != nil)")
+        Log.write("vt closed window=\(target.bounds?.origin ?? .zero) saved=\(UserDefaults.standard.array(forKey: "hiddenWindowsInTests") != nil)")
         work.orderOut(nil)
         Log.write("vt done hidden")
         NSApp.terminate(nil)
