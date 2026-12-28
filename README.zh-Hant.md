@@ -11,7 +11,7 @@
 看編譯進度、聊天、影片或另一個編輯器時，不必分割畫面，也不用來回切換。
 
 > [!NOTE]
-> FloatPeg 還在早期階段（0.3.1），目前沒有已簽章的下載版，需要自行編譯。
+> FloatPeg 還在早期階段（0.4.0），下載版是預覽版，尚未經 Apple 公證，第一次開啟時需要手動允許。
 
 ## 功能
 
@@ -47,7 +47,13 @@
 
 ## 安裝
 
-需要 Apple 晶片的 Mac、macOS 14 以上，以及 Xcode Command Line Tools（`xcode-select --install`）。
+需要 Apple 晶片的 Mac 和 macOS 14 以上。
+
+1. 從 [Releases](https://github.com/zclsx/floatpeg/releases) 下載 `FloatPeg-0.4.0-macos-arm64.zip` 並解壓縮。
+2. 把 FloatPeg 移到「應用程式」資料夾後開啟，第一次會被 macOS 擋下。
+3. 打開**系統設定 → 隱私權與安全性**，往下捲，按**強制打開**。
+
+請只對從這個倉庫下載的版本這樣做。也可以安裝 Xcode Command Line Tools（`xcode-select --install`）後自行編譯：
 
 ```sh
 git clone https://github.com/zclsx/floatpeg.git
@@ -81,6 +87,7 @@ macOS 沒有公開方法能讓其他 App 的視窗置頂。FloatPeg 會在最上
 
 - 一次只能置頂一個視窗
 - 有版權保護的影片可能顯示為黑畫面
+- 目前只在 macOS 26 上測試過，macOS 14 和 15 尚未測試
 - 清單不含最小化或在其他桌面的視窗
 - 只留下影片的功能目前在 Chrome 的 YouTube 上測試過。瀏覽器視窗是停在螢幕邊緣外，角落可能看到一條細線
 - macOS 進出全螢幕時，影片浮窗會短暫滑出畫面再回來
@@ -99,9 +106,10 @@ macOS 沒有公開方法能讓其他 App 的視窗置頂。FloatPeg 會在最上
 
 ```sh
 ./mac/tests/onboarding.sh
+./mac/tests/logic.sh
 ```
 
-這會執行授權引導的測試，不會要求任何系統授權。
+第一個會執行授權引導的測試，不會要求任何系統授權。第二個會檢查視窗和影片的規則，需要幾分鐘。
 
 ## 授權條款
 

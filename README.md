@@ -11,7 +11,7 @@
 Watch a build, a chat, a video, or a second editor without splitting the screen or switching back and forth.
 
 > [!NOTE]
-> FloatPeg is at an early stage (0.3.1). There is no signed download yet, so you need to build it from source.
+> FloatPeg is at an early stage (0.4.0). The download is a preview and is not notarized by Apple, so macOS asks you to approve it the first time.
 
 ## Features
 
@@ -47,7 +47,13 @@ If FloatPeg quits unexpectedly while the browser is hidden, open it again and th
 
 ## Install
 
-You need macOS 14 or later on Apple silicon, and the Xcode Command Line Tools (`xcode-select --install`).
+You need macOS 14 or later on Apple silicon.
+
+1. Download `FloatPeg-0.4.0-macos-arm64.zip` from [Releases](https://github.com/zclsx/floatpeg/releases) and unzip it.
+2. Move FloatPeg to your Applications folder and open it. macOS blocks it the first time.
+3. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
+
+Only do this for a copy you downloaded from this repository. If you prefer, build it yourself with the Xcode Command Line Tools (`xcode-select --install`):
 
 ```sh
 git clone https://github.com/zclsx/floatpeg.git
@@ -81,6 +87,7 @@ macOS has no public way to keep another app’s window on top. FloatPeg shows a 
 
 - One window can be pinned at a time
 - Protected video may appear black
+- So far it has been tested on macOS 26 only; macOS 14 and 15 are untested
 - Floating a video has been tested with YouTube in Chrome. The browser window is parked past the edge of the screen, so a thin line may show in the corner
 - The floating video slides away for a moment while macOS enters or leaves full screen
 - Minimized windows and windows on other desktops are not listed
@@ -99,9 +106,10 @@ Bug reports and pull requests are welcome. Please include your macOS version and
 
 ```sh
 ./mac/tests/onboarding.sh
+./mac/tests/logic.sh
 ```
 
-This runs the permission guide tests without requesting any system permission.
+The first runs the permission guide tests without requesting any system permission. The second checks the window and video rules and takes a few minutes.
 
 ## License
 
