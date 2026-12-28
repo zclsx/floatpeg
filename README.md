@@ -11,7 +11,7 @@
 Watch a build, a chat, a video, or a second editor without splitting the screen or switching back and forth.
 
 > [!NOTE]
-> FloatPeg is at an early stage (0.4.0). The download is a preview and is not notarized by Apple, so macOS asks you to approve it the first time.
+> FloatPeg is at an early stage (0.4.1). The download is a preview and is not notarized by Apple, so macOS asks you to approve it the first time.
 
 ## Features
 
@@ -21,7 +21,7 @@ Watch a build, a chat, a video, or a second editor without splitting the screen 
 - **Click to use it**: the real window comes forward, then floats again when you switch away
 - **Drag to move**: drag the pinned window by its title bar
 - **Works over full-screen apps**
-- **Keeps Chromium and Electron apps updating** while they are covered, after reopening them once from FloatPeg. Chromium browsers restore their tabs
+- **Keeps Chromium and Electron apps updating** while they are covered, after reopening them once from FloatPeg. Chromium browsers restore their tabs. Floating just a video usually works without this step; it is only needed if the video pauses over a full-screen app or when the whole screen is covered
 - **English, Traditional Chinese and Simplified Chinese**
 
 ## Shortcuts
@@ -30,17 +30,18 @@ Watch a build, a chat, a video, or a second editor without splitting the screen 
 |---|---|
 | Pin or unpin the current window | `⌃⌥T` |
 | Point at a window or video to pin it | `⌃⌥P` |
+| Hide or show the float | `⌃⌥H` |
 | Pin the whole window instead of the video | Hold `⌥` while clicking |
 | Cancel pointing | `Esc` or right-click |
 
-You can change the two pin shortcuts in Settings.
+You can change the first three shortcuts in Settings.
 
 ## Floating a video
 
 1. Press `⌃⌥P`, point at the video until only the video is outlined, and click. The browser window moves out of view and the video stays where it was.
 2. Use the player as usual: click to play or pause, and use the progress bar and buttons at the bottom.
 3. After clicking the video, `←`, `→`, `Space`, `J`, `K`, `L` and `M` control it while the pointer stays over it. Move the pointer away to type in your other app again.
-4. Drag the picture to move it, or drag its top-right corner to resize it.
+4. Drag the picture to move it, or drag its top-right corner to resize it. The next video opens at the same place and size.
 5. Move the pointer over the video for two buttons in the top-left corner: stop floating, or go back to the browser. The browser hides again when you switch to another app.
 
 If FloatPeg quits unexpectedly while the browser is hidden, open it again and the window returns to its place.
@@ -49,7 +50,7 @@ If FloatPeg quits unexpectedly while the browser is hidden, open it again and th
 
 You need macOS 14 or later on Apple silicon.
 
-1. Download `FloatPeg-0.4.0-macos-arm64.zip` from [Releases](https://github.com/zclsx/floatpeg/releases) and unzip it.
+1. Download `FloatPeg-0.4.1-macos-arm64.zip` from [Releases](https://github.com/zclsx/floatpeg/releases) and unzip it.
 2. Move FloatPeg to your Applications folder and open it. macOS blocks it the first time.
 3. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
@@ -77,7 +78,7 @@ Recent versions of macOS show one more dialog when an app starts capturing the s
 
 ## Privacy
 
-FloatPeg makes no network requests and collects no data. Window images stay in memory and are never saved. A small local log at `~/Library/Logs/FloatPeg.log` records events such as pinning and errors.
+FloatPeg makes no network requests and collects no data. Window images stay in memory and are never saved. A small local log at `~/Library/Logs/FloatPeg.log` records events such as pinning and errors. When the pointer leaves a floating video, FloatPeg holds the keys you press for a fraction of a second and passes them on in order, so nothing is typed into the wrong window. Keys are never recorded.
 
 ## How it works
 
