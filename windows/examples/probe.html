@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>FloatPeg probe</title>
+<style>body{margin:0;background:#fff;font:16px sans-serif;height:3000px}#movie_player{position:absolute;left:40px;top:60px;width:640px;height:360px;background:#000}video{width:100%;height:100%;display:block}</style>
+<div id="movie_player" tabindex="-1"><video muted loop playsinline></video></div>
+<script>
+const video = document.querySelector('video'), state = { frames: 0, paints: 0, clicks: 0, keys: 0, ready: 0 };
+const paint = () => { state.paints++; requestAnimationFrame(paint); };
+const count = () => { state.frames++; video.requestVideoFrameCallback(count); };
+paint();
+addEventListener('mousedown', () => state.clicks++, true);
+addEventListener('keydown', () => state.keys++, true);
+const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), pen = canvas.getContext('2d');
+let step = 0;
+const draw = setInterval(() => {
+  pen.fillStyle = '#103050'; pen.fillRect(0, 0, 640, 360);
+  pen.fillStyle = '#ffd000'; pen.fillRect((step * 11) % 640, 0, 90, 360);
+  step++;
+}, 33);
+const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' }), parts = [];
+recorder.ondataavailable = event => parts.push(event.data);
+recorder.onstop = async () => {
+  clearInterval(draw);
+  video.src = URL.createObjectURL(new Blob(parts, { type: 'video/webm' }));
+  await video.play();
+  video.requestVideoFrameCallback(count);
+  state.ready = 1;
+};
+recorder.start();
+setTimeout(() => recorder.stop(), 3000);
+const beat = () => {
+  const box = video.getBoundingClientRect(), scale = devicePixelRatio, side = (outerWidth - innerWidth) / 2;
+  const values = [state.ready, state.frames, state.paints, state.clicks, state.keys, document.visibilityState === 'visible' ? 1 : 0, document.hasFocus() ? 1 : 0,
+    Math.round((side + box.left) * scale), Math.round((outerHeight - innerHeight - side + box.top) * scale), Math.round(box.width * scale), Math.round(box.height * scale)];
+  fetch('/beat?' + values.join(',')).catch(() => {});
+};
+new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)']))).onmessage = beat;
+</script>
