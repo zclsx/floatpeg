@@ -9,6 +9,7 @@ fn main() {
 #[cfg(windows)]
 mod probe {
     use std::collections::HashSet;
+    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -24,7 +25,7 @@ mod probe {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
     use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const PAGE: &str = include_str!("probe.html");
@@ -62,6 +63,13 @@ mod probe {
         Corner,
         Outside,
         Clear,
+        ClearCovered,
+        ClearOnTop,
+    }
+
+    impl Mode {
+        fn is_clear(self) -> bool { matches!(self, Mode::Clear | Mode::ClearCovered | Mode::ClearOnTop) }
+        fn is_covered(self) -> bool { matches!(self, Mode::Covered | Mode::ClearCovered | Mode::ClearOnTop) }
     }
 
     struct Report(String);
@@ -90,11 +98,11 @@ mod probe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let mut report = Report(String::new());
-        report.line("FloatPeg video probe 1".into());
+        report.line("FloatPeg video probe 2".into());
         for (name, path) in browsers() {
             for steady in [false, true] {
                 report.line(format!("== {name} steady={steady}"));
-                if let Err(problem) = check(&mut report, &path, steady) {
+                if let Err(problem) = check(&mut report, name, &path, steady) {
                     report.line(format!("stopped: {problem}"));
                 }
             }
@@ -142,7 +150,7 @@ mod probe {
         Ok((port, last))
     }
 
-    fn check(report: &mut Report, path: &PathBuf, steady: bool) -> Result<(), String> {
+    fn check(report: &mut Report, name: &str, path: &PathBuf, steady: bool) -> Result<(), String> {
         let (port, last) = serve().map_err(|error| error.to_string())?;
         let profile = std::env::temp_dir().join(format!("floatpeg-probe-{port}"));
         let mut command = Command::new(path);
@@ -180,12 +188,20 @@ mod probe {
             fSourceClientAreaOnly: false.into(),
         };
         unsafe { DwmUpdateThumbnailProperties(thumbnail, &properties) }.map_err(|error| format!("thumbnail: {error}"))?;
-        for mode in [Mode::Shown, Mode::Covered, Mode::Corner, Mode::Outside, Mode::Clear] {
-            let cover = hide(window, home, mode)?;
+        for mode in [Mode::Shown, Mode::Covered, Mode::Corner, Mode::Outside, Mode::Clear, Mode::ClearCovered, Mode::ClearOnTop] {
+            let area = if mode.is_covered() {
+                RECT { left: 0, top: 0, right: unsafe { GetSystemMetrics(SM_CXSCREEN) }, bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) } }
+            } else {
+                RECT { left: 700, top: 560, right: 1000, bottom: 740 }
+            };
+            let other = open_window(w!("FloatPegOther"), area, WS_EX_APPWINDOW)?;
+            focus(other);
+            hide(window, mode)?;
             raise(float);
             pump(1500);
             let before = read();
             let pictures = watch(Duration::from_secs(3));
+            save(&format!("probe-{name}-{steady}-{mode:?}.bmp"));
             let after = read();
             let front = unsafe { GetForegroundWindow() };
             click(window, source);
@@ -196,15 +212,13 @@ mod probe {
             let pressed = read();
             let kept = unsafe { GetForegroundWindow() } == front;
             report.line(format!(
-                "{mode:?}: video={}/3s paint={}/3s float={}/3s page_visible={} page_focused={} clicks={} keys={} front_kept={kept} front_is_browser={} at={:?}",
+                "{mode:?}: video={}/3s paint={}/3s float={}/3s page_visible={} page_focused={} clicks={} keys={} front_kept={kept} other_in_front={} at={:?}",
                 after.frames - before.frames, after.paints - before.paints, pictures, after.visible, after.focused,
-                clicked.clicks - after.clicks, pressed.keys - clicked.keys, front == window, bounds(window)
+                clicked.clicks - after.clicks, pressed.keys - clicked.keys, front == other, bounds(window)
             ));
             restore(window, home, mode);
-            if let Some(cover) = cover {
-                unsafe {
-                    let _ = DestroyWindow(cover);
-                }
+            unsafe {
+                let _ = DestroyWindow(other);
             }
             pump(800);
         }
@@ -215,37 +229,48 @@ mod probe {
         Ok(())
     }
 
-    fn hide(window: HWND, home: RECT, mode: Mode) -> Result<Option<HWND>, String> {
+    fn hide(window: HWND, mode: Mode) -> Result<(), String> {
         let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         let place = |x: i32, y: i32| unsafe {
             let _ = SetWindowPos(window, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         };
         match mode {
-            Mode::Shown => {}
-            Mode::Covered => {
-                let area = RECT { left: home.left - 20, top: home.top - 20, right: home.right + 20, bottom: home.bottom + 20 };
-                return open_window(w!("FloatPegProbe"), area, WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).map(Some);
-            }
             Mode::Corner => place(width - 9, height - 1),
             Mode::Outside => place(width + 4000, height + 4000),
-            Mode::Clear => unsafe {
+            _ => {}
+        }
+        if mode.is_clear() {
+            unsafe {
                 let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
                 SetWindowLongPtrW(window, GWL_EXSTYLE, style | (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize);
                 SetLayeredWindowAttributes(window, COLORREF(0), 1, LWA_ALPHA).map_err(|error| format!("clear: {error}"))?;
-            },
+            }
         }
-        Ok(None)
+        if mode == Mode::ClearOnTop {
+            raise(window);
+        }
+        Ok(())
     }
 
     fn restore(window: HWND, home: RECT, mode: Mode) {
         unsafe {
-            if mode == Mode::Clear {
+            if mode.is_clear() {
                 let _ = SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA);
                 let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
                 SetWindowLongPtrW(window, GWL_EXSTYLE, style & !((WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize));
             }
-            let _ = SetWindowPos(window, None, home.left, home.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), home.left, home.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
+    }
+
+    fn focus(window: HWND) {
+        let key = |flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_F24, dwFlags: flags, ..Default::default() } } };
+        unsafe {
+            SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
+            pump(50);
+            let _ = SetForegroundWindow(window);
+        }
+        pump(200);
     }
 
     fn click(window: HWND, source: RECT) {
@@ -273,17 +298,49 @@ mod probe {
     fn watch(time: Duration) -> usize {
         let started = Instant::now();
         let mut seen = HashSet::new();
-        let row = (FLOAT.top + FLOAT.bottom) / 2;
-        unsafe {
-            let screen = GetDC(None);
-            while started.elapsed() < time {
-                let colors: Vec<u32> = (0..60).map(|step| GetPixel(screen, FLOAT.left + 4 + step * 7, row).0).collect();
-                seen.insert(colors);
-                pump(15);
-            }
-            ReleaseDC(None, screen);
+        while started.elapsed() < time {
+            let mut hasher = DefaultHasher::new();
+            pixels(FLOAT).hash(&mut hasher);
+            seen.insert(hasher.finish());
+            pump(10);
         }
         seen.len()
+    }
+
+    fn pixels(area: RECT) -> Vec<u8> {
+        let (width, height) = (area.right - area.left, area.bottom - area.top);
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        let mut info = BITMAPINFO { bmiHeader: header(width, height), ..Default::default() };
+        unsafe {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let previous = SelectObject(memory, bitmap.into());
+            let _ = BitBlt(memory, 0, 0, width, height, Some(screen), area.left, area.top, SRCCOPY | CAPTUREBLT);
+            SelectObject(memory, previous);
+            GetDIBits(memory, bitmap, 0, height as u32, Some(data.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+        }
+        data
+    }
+
+    fn header(width: i32, height: i32) -> BITMAPINFOHEADER {
+        BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: height, biPlanes: 1, biBitCount: 32, ..Default::default() }
+    }
+
+    fn save(name: &str) {
+        let area = RECT { left: 0, top: 0, right: unsafe { GetSystemMetrics(SM_CXSCREEN) }, bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) } };
+        let data = pixels(area);
+        let info = header(area.right, area.bottom);
+        let mut file = b"BM".to_vec();
+        file.extend((54 + data.len() as u32).to_le_bytes());
+        file.extend([0; 4]);
+        file.extend(54u32.to_le_bytes());
+        file.extend(unsafe { std::slice::from_raw_parts((&raw const info).cast::<u8>(), 40) });
+        file.extend(data);
+        let _ = std::fs::write(name, file);
     }
 
     fn elements(home: RECT, beat: Beat) -> windows::core::Result<String> {

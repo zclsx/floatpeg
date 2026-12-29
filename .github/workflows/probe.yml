@@ -26,3 +26,4 @@ jobs:
           path: |
             windows/target/release/examples/video_probe.exe
             windows/probe-report.txt
+            windows/probe-*.bmp
