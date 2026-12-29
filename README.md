@@ -1,60 +1,88 @@
 <p align="center">
-  <img src="assets/icon/app-icon-1024.png" width="128" alt="FloatPeg icon">
+  <img src="assets/icon/app-icon-1024.png" width="112" alt="FloatPeg icon">
 </p>
 
 <h1 align="center">FloatPeg</h1>
 
-<p align="center">Keep any Mac window on top while you work in another one.</p>
+<p align="center">Keep a window or just a video on top while you work on your Mac.</p>
 
-<p align="center"><b>English</b> · <a href="README.zh-Hant.md">繁體中文</a></p>
+<p align="center"><b>English</b> · <a href="README.zh-Hant.md" lang="zh-Hant">繁體中文</a> · <a href="README.zh-Hans.md" lang="zh-Hans">简体中文</a></p>
 
-Watch a build, a chat, a video, or a second editor without splitting the screen or switching back and forth.
+<p align="center"><a href="https://github.com/zclsx/floatpeg/releases"><b>Download for Mac</b></a> · Apple silicon · macOS 14+ · <a href="LICENSE">MIT License</a></p>
 
-> [!NOTE]
-> FloatPeg is at an early stage (0.4.2). The download is a preview and is not notarized by Apple, so macOS asks you to approve it the first time.
+Press `⌃⌥T` to [pin a terminal](#pin-a-window) and watch a build while you edit code. Or press `⌃⌥P` to [float a YouTube tutorial](#float-just-the-video) over a full-screen app.
 
-## Features
+## Install on Mac
 
-- **Three ways to pin**: a shortcut for the current window, a list in the menu bar, or point and click
-- **Float just the video**: point at a video in Chrome and only the video stays on screen, in the same place and at the same size
-- **Scroll in place**: scroll the pinned window without leaving the app you are using
-- **Click to use it**: the real window comes forward, then floats again when you switch away
-- **Drag to move**: drag the pinned window by its title bar
-- **Works over full-screen apps**
-- **Keeps Chromium and Electron apps updating** while they are covered, after reopening them once from FloatPeg. Chromium browsers restore their tabs. Floating just a video usually works without this step; it is only needed if the video pauses over a full-screen app or when the whole screen is covered
-- **English, Traditional Chinese and Simplified Chinese**
+We’ve tested the **Mac preview** on macOS 26, but haven’t tested it on macOS 14 or 15 yet. The [Windows version](windows/) is still in testing.
 
-## Shortcuts
+1. Open [Releases](https://github.com/zclsx/floatpeg/releases) and download the file ending in `-macos-arm64.zip` under **Assets**.
+2. Unzip it, move **FloatPeg** to **Applications**, then open it.
+3. This preview has not been notarized by Apple. If macOS blocks it, choose **System Settings → Privacy & Security → Open Anyway** only if you trust the app and downloaded it from this repository.
 
-| Action | Default |
+Look for the pin in the menu bar. FloatPeg has no Dock icon. On first launch, follow the setup guide to grant two permissions.
+
+| Permission | Why FloatPeg needs it |
+|---|---|
+| Accessibility | Switch to, move and interact with the pinned window. |
+| Screen & System Audio Recording | Show a live view of the window. FloatPeg does not record audio. |
+
+If macOS asks you to confirm screen access again, choose **Allow** to continue. This prompt can recur when an app captures a window without the system picker. Until you respond, clicks on a pinned window may not work. If a permission still appears to be missing, restart FloatPeg.
+
+## Pin a window
+
+Focus a window, press `⌃⌥T` (Control + Option + T), then switch to another app. You can also choose a window from the menu bar list.
+
+| Action | Default shortcut |
 |---|---|
 | Pin or unpin the current window | `⌃⌥T` |
-| Point at a window or video to pin it | `⌃⌥P` |
-| Hide or show the float | `⌃⌥H` |
-| Pin the whole window instead of the video | Hold `⌥` while clicking |
-| Cancel pointing | `Esc` or right-click |
+| Pick a window or video with the pointer | `⌃⌥P` |
+| Hide or show the float without unpinning | `⌃⌥H` |
+| Pick the whole window when a video is highlighted | Hold `⌥` and click |
+| Cancel picking | `Esc` or right-click |
 
-You can change the first three shortcuts in Settings.
+Scroll over the float without switching apps, or drag its title bar to move it. Click the float to work in the original window. It floats again when you switch away.
 
-## Floating a video
+FloatPeg pins one item at a time. Pinning another replaces it. To stop, choose **Unpin** in the menu bar.
 
-1. Press `⌃⌥P`, point at the video until only the video is outlined, and click. The browser window moves out of view and the video stays where it was.
-2. Use the player as usual: click to play or pause, and use the progress bar and buttons at the bottom.
-3. After clicking the video, `←`, `→`, `Space`, `J`, `K`, `L` and `M` control it while the pointer stays over it. Move the pointer away to type in your other app again.
-4. Drag the picture to move it, or drag its top-right corner to resize it. The next video opens at the same place and size.
-5. Move the pointer over the video for two buttons in the top-left corner: stop floating, or go back to the browser. The browser hides again when you switch to another app.
+In the menu bar, open **Settings** to change the first three shortcuts, enable **Open at login** and switch between English, Traditional Chinese and Simplified Chinese.
 
-If FloatPeg quits unexpectedly while the browser is hidden, open it again and the window returns to its place.
+## Float just the video
 
-## Install
+We’ve tested this feature with YouTube and Bilibili in Chrome.
 
-You need macOS 14 or later on Apple silicon.
+1. Press `⌃⌥P`, point at the player and click when the outline surrounds just the video. FloatPeg moves the browser window offscreen.
+2. Click to play or pause, drag the progress bar or use the player controls. After a click, `←`, `→`, `Space`, `J`, `K`, `L` and `M` control the video while the pointer stays over it. Move the pointer off the video to resume typing in your other app.
+3. Drag the picture to move it or drag the top-right corner to resize it. FloatPeg remembers the position and size for the next video.
+4. Hover over the video to reveal two buttons at the top left. **Back to the browser** brings the page back until you switch apps. **Unpin** ends the float and restores the browser window.
 
-1. Download `FloatPeg-0.4.2-macos-arm64.zip` from [Releases](https://github.com/zclsx/floatpeg/releases) and unzip it.
-2. Move FloatPeg to your Applications folder and open it. macOS blocks it the first time.
-3. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
+If FloatPeg quits unexpectedly while the browser is offscreen, reopen FloatPeg to bring the window back.
 
-Only do this for a copy you downloaded from this repository. If you prefer, build it yourself with the Xcode Command Line Tools (`xcode-select --install`):
+## If the picture stops updating
+
+Some Chromium browsers and Electron apps pause drawing when fully covered. A floating video usually works without any changes. If the video freezes on the last frame over a full-screen app, try leaving full screen first.
+
+**Save your work first.** The fix quits and reopens the entire affected app. This interrupts running tasks and terminal sessions. The browser may not restore every tab or unsent draft.
+
+With the affected window pinned, open the FloatPeg menu and choose **Fix… → Reopen** if offered. For a video, pick the player again when prompted. You may need to repeat the fix after restarting that app yourself.
+
+## Privacy and how it works
+
+FloatPeg uses ScreenCaptureKit to display a live copy of a window. The Mac app makes no network requests, sends no analytics and keeps captured images in memory only. When the pointer leaves a video, FloatPeg briefly buffers key events while focus returns to your other app. It does not log keystrokes.
+
+Settings and window positions stay on your Mac. A local log at `~/Library/Logs/FloatPeg.log` records events such as pinning and errors.
+
+## Known limitations
+
+- The window list excludes minimized windows and windows on other desktops.
+- Protected video may appear black. A thin edge of the browser may be visible in a corner of the screen.
+- The video may briefly move out of view during full-screen transitions. Rapid resizing can lag.
+- Floating a video changes an accessibility setting in the browser while it runs. If another assistive tool stops working there, restart the browser.
+- FloatPeg uses a private macOS API, which prevents Mac App Store distribution.
+
+## Build and contribute
+
+The Mac app uses Swift and AppKit with no third-party dependencies. You need the macOS 26 SDK or later to build it. Install the Xcode Command Line Tools with `xcode-select --install`.
 
 ```sh
 git clone https://github.com/zclsx/floatpeg.git
@@ -63,55 +91,19 @@ cd floatpeg
 open mac/build/FloatPeg.app
 ```
 
-FloatPeg lives in the menu bar and has no Dock icon. On first launch it guides you through two permissions:
-
-| Permission | Used for |
-|---|---|
-| Accessibility | Switching to, moving and controlling the pinned window |
-| Screen & System Audio Recording | Showing the pinned window live. FloatPeg does not record audio |
-
-If macOS still reports a permission as missing after you allow it, restart FloatPeg.
-
-### Why macOS asks about your screen again
-
-Recent versions of macOS show one more dialog when an app starts capturing the screen without the system window picker. FloatPeg needs this to pin windows from a shortcut or a list. Choose **Allow**; the setup guide includes this step. macOS repeats the question about once a month, and FloatPeg cannot turn it off. Clicking a pinned window may not work until you answer.
-
-## Privacy
-
-FloatPeg makes no network requests and collects no data. Window images stay in memory and are never saved. A small local log at `~/Library/Logs/FloatPeg.log` records events such as pinning and errors. When the pointer leaves a floating video, FloatPeg holds the keys you press for a fraction of a second and passes them on in order, so nothing is typed into the wrong window. Keys are never recorded.
-
-## How it works
-
-macOS has no public way to keep another app’s window on top. FloatPeg shows a live copy of the window above everything else, and hands over to the real window when you click it. It has no third-party dependencies.
-
-## Limitations
-
-- One window can be pinned at a time
-- Protected video may appear black
-- So far it has been tested on macOS 26 only; macOS 14 and 15 are untested
-- Floating a video has been tested with YouTube in Chrome. The browser window is parked past the edge of the screen, so a thin line may show in the corner
-- The floating video slides away for a moment while macOS enters or leaves full screen
-- Minimized windows and windows on other desktops are not listed
-- Chromium and Electron apps need the reopen step again after you restart them yourself
-- FloatPeg uses a private macOS API, so it cannot be offered on the Mac App Store
-
-## Roadmap
-
-- Signed and notarized download
-- Windows version
-- Pinning several windows, opacity and click-through are under consideration
-
-## Contributing
-
-Bug reports and pull requests are welcome. Please include your macOS version and the app you were pinning.
+To run the tests, use the commands below. The first checks setup without requesting system permissions. The second checks window and video behavior and takes a few minutes.
 
 ```sh
 ./mac/tests/onboarding.sh
 ./mac/tests/logic.sh
 ```
 
-The first runs the permission guide tests without requesting any system permission. The second checks the window and video rules and takes a few minutes.
+Pull requests and [bug reports](https://github.com/zclsx/floatpeg/issues) are welcome. Include your macOS and FloatPeg versions, the app you pinned and steps to reproduce the problem.
+
+## Roadmap
+
+A signed and notarized Mac download and a Windows release are planned. Multiple pins, opacity controls and click-through are under consideration.
 
 ## License
 
-[MIT](LICENSE)
+Copyright © 2026 FloatPeg contributors. The [MIT License](LICENSE) allows use, modification and redistribution, including commercial use. Keep the copyright and permission notices in all copies or substantial portions of the software.
