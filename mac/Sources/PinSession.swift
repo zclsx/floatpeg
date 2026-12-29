@@ -4,13 +4,18 @@ import AppKit
 final class PinSession: Session {
     let target: TargetWindow
     private let onEnd: (String?) -> Void
-    private let capture = WindowCapture()
+    let capture = WindowCapture()
     private(set) var panel: MirrorPanel!
     private var timer: Timer?
     private var observer: NSObjectProtocol?
     private(set) var bounds = CGRect.zero
     private(set) var mirroring = false
-    var isConcealed = false { didSet { refresh() } }
+    var isConcealed = false {
+        didSet {
+            capture.setHidden(isConcealed)
+            refresh()
+        }
+    }
     private var ended = false
     private var hasFrame = false
     private var restarts = 0
@@ -136,7 +141,10 @@ final class PinSession: Session {
 
 extension PinSession: MirrorPanelDelegate {
     func mirrorClicked(at point: CGPoint) { handOver(clickAt: point) }
-    func mirrorScrolled(_ event: CGEvent) { target.scroll(event) }
+    func mirrorScrolled(_ event: CGEvent) {
+        capture.wake()
+        target.scroll(event)
+    }
 
     func mirrorDragBegan() {
         dragging = true
@@ -157,7 +165,7 @@ extension PinSession: MirrorPanelDelegate {
 
 extension IOSurface {
     func cornerRadius(pointWidth: CGFloat) -> CGFloat {
-        lock(options: .readOnly, seed: nil)
+        guard lock(options: .readOnly, seed: nil) == 0 else { return 0 }
         defer { unlock(options: .readOnly, seed: nil) }
         let limit = min(width, height, 160)
         let inset = (0..<limit).first { baseAddress.load(fromByteOffset: $0 * bytesPerRow + $0 * 4 + 3, as: UInt8.self) > 127 } ?? 0

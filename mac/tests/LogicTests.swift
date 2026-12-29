@@ -37,6 +37,28 @@ struct LogicTests {
     }
 
     static func checkShapes() {
+        check("capture slows down only when nothing changes or the float is hidden") { dice in
+            var pace = CapturePace(), now = 100.0, changed = -Double.infinity, seen: [Int: Int] = [:], hidden = false
+            for _ in 0..<30 {
+                now += Double(dice.number(0...800)) / 1000
+                let step = Int(dice.number(0...9))
+                if step < 7 {
+                    let level = Int(dice.number(0...20)), phase = Int(dice.number(0...2))
+                    if seen[phase].map({ abs(level - $0) > CapturePace.tolerance }) ?? true { (seen[phase], changed) = (level, now) }
+                    pace.saw([0xFF00_0000, UInt32(level) << 16], phase: phase, at: now)
+                    pace.saw([], phase: phase, at: now)
+                } else if step < 9 {
+                    changed = now
+                    pace.wake(at: now)
+                } else {
+                    hidden.toggle()
+                    pace.isHidden = hidden
+                }
+                let expected = hidden ? CapturePace.hidden : now - changed < CapturePace.patience ? CapturePace.full : CapturePace.still
+                if pace.rate(at: now) != expected { return "\(now) changed \(changed) hidden \(hidden) gives \(pace.rate(at: now))" }
+            }
+            return nil
+        }
         check("resizing any number of times keeps the shape") { dice in
             let ratio = dice.number(300...1000) / 1000, start = dice.number(200...1700)
             var frame = CGRect(x: 0, y: 0, width: start, height: (start * ratio).rounded())

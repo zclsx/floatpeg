@@ -60,6 +60,12 @@ struct TargetWindow {
 
     #if TESTING
     func setFullScreen(_ on: Bool) { AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, on as CFBoolean) }
+
+    func resize(to size: CGSize) {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return }
+        AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+    }
     #endif
 
     func move(to origin: CGPoint) {

@@ -5,7 +5,17 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var onFrame: ((IOSurface) -> Void)?
     var onStop: ((Error) -> Void)?
     private var stream: SCStream?
+    private var isRunning = false
+    private var isRetrying = false
+    private var turn = 0
+    #if TESTING
+    static var failures = 0
+    static var startDelay: UInt64 = 0
+    #endif
     private var scale: CGFloat = 2
+    private var size = CGSize.zero
+    private var pace = CapturePace()
+    private(set) var rate = CapturePace.full
     private let includesChildren: Bool
     private let queue = DispatchQueue(label: "floatpeg.capture", qos: .userInteractive)
 
@@ -26,18 +36,80 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         scale = CGFloat(filter.pointPixelScale)
-        let stream = SCStream(filter: filter, configuration: configuration(for: window.frame.size), delegate: self)
+        if size == .zero { size = window.frame.size }
+        let started = (size, rate)
+        let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await stream.startCapture()
         self.stream = stream
+        isRunning = false
+        try await stream.startCapture()
+        #if TESTING
+        try await Task.sleep(nanoseconds: Self.startDelay)
+        #endif
+        guard self.stream === stream else { return stream.stopCapture { _ in } }
+        isRunning = true
+        if started != (size, rate) { apply() }
     }
 
     @MainActor
     func resize(to size: CGSize) {
-        let configuration = configuration(for: size)
-        stream?.updateConfiguration(configuration) { error in
-            if let error { Log.write("resize failed: \(error.localizedDescription)") }
+        self.size = size
+        apply()
+    }
+
+    @MainActor
+    func setHidden(_ isHidden: Bool) {
+        pace.isHidden = isHidden
+        wake()
+    }
+
+    @MainActor
+    func wake() {
+        pace.wake(at: ProcessInfo.processInfo.systemUptime)
+        follow()
+    }
+
+    @MainActor
+    private func follow() {
+        let next = pace.rate(at: ProcessInfo.processInfo.systemUptime)
+        guard next != rate else { return }
+        rate = next
+        apply()
+    }
+
+    @MainActor
+    private func apply() {
+        guard let stream, isRunning else { return }
+        #if TESTING
+        if Self.failures > 0 {
+            Self.failures -= 1
+            Log.write("vt update refused")
+            return retry(stream)
         }
+        #endif
+        stream.updateConfiguration(configuration()) { [weak self] error in
+            guard let error else { return }
+            Log.write("capture update failed: \(error.localizedDescription)")
+            DispatchQueue.main.async { self?.retry(stream) }
+        }
+    }
+
+    @MainActor
+    private func retry(_ failed: SCStream) {
+        guard stream === failed, !isRetrying else { return }
+        isRetrying = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.isRetrying = false
+            self?.apply()
+        }
+    }
+
+    @MainActor
+    private func received(_ surface: IOSurface, _ samples: [UInt32], phase: Int, from source: SCStream) {
+        guard source === stream, let onFrame else { return }
+        pace.saw(samples, phase: phase, at: ProcessInfo.processInfo.systemUptime)
+        follow()
+        onFrame(surface)
     }
 
     @MainActor
@@ -48,11 +120,11 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         stream = nil
     }
 
-    private func configuration(for size: CGSize) -> SCStreamConfiguration {
+    private func configuration() -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = max(1, Int(size.width * scale))
         configuration.height = max(1, Int(size.height * scale))
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: rate)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
@@ -64,10 +136,24 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard let pixels = buffer.imageBuffer,
               let surface = CVPixelBufferGetIOSurface(pixels)?.takeUnretainedValue() else { return }
-        DispatchQueue.main.async { self.onFrame?(unsafeBitCast(surface, to: IOSurface.self)) }
+        turn = (turn + 1) % IOSurface.phases
+        let picture = unsafeBitCast(surface, to: IOSurface.self), phase = turn, samples = picture.samples(phase: phase)
+        DispatchQueue.main.async { self.received(picture, samples, phase: phase, from: stream) }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        DispatchQueue.main.async { self.onStop?(error) }
+        DispatchQueue.main.async {
+            guard stream === self.stream else { return }
+            self.stream = nil
+            self.onStop?(error)
+        }
     }
+
+    #if TESTING
+    func breakDown() {
+        guard let stream else { return }
+        stream.stopCapture { _ in }
+        self.stream(stream, didStopWithError: NSError(domain: "FloatPeg", code: 2))
+    }
+    #endif
 }

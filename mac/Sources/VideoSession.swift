@@ -9,7 +9,7 @@ final class VideoSession: Session {
     private var sight: WebVideo.Sight
     private var missingSince: Date?
     private let onEnd: (String?) -> Void
-    private let capture = WindowCapture(includesChildren: false)
+    let capture = WindowCapture(includesChildren: false)
     private(set) var panel: VideoPanel!
     private var timer: Timer?
     private var observer: NSObjectProtocol?
@@ -23,6 +23,7 @@ final class VideoSession: Session {
     private(set) var visible = false
     var isConcealed = false {
         didSet {
+            capture.setHidden(isConcealed)
             if isConcealed { videoLeft() } else { draw() }
             refresh()
         }
@@ -303,6 +304,7 @@ extension VideoSession: VideoPanelDelegate {
     func videoMouse(_ type: CGEventType, at place: CGPoint) {
         guard hiding.isAway, let point = point(at: place) else { return }
         if type != .leftMouseDragged { lastInput = ProcessInfo.processInfo.systemUptime }
+        capture.wake()
         prime()
         if type == .leftMouseDown {
             handover = nil
@@ -315,6 +317,7 @@ extension VideoSession: VideoPanelDelegate {
     func videoKey(_ event: NSEvent) {
         guard hiding.isAway, sight != .away, let event = event.cgEvent?.copy() else { return }
         lastInput = ProcessInfo.processInfo.systemUptime
+        capture.wake()
         target.send(event)
     }
 

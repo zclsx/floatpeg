@@ -17,4 +17,22 @@ extension IOSurface {
         }
         return true
     }
+
+    static let phases = 9
+
+    func samples(phase: Int) -> [UInt32] {
+        guard lock(options: .readOnly, seed: nil) == 0 else { return [] }
+        defer { unlock(options: .readOnly, seed: nil) }
+        let steps = 64, parts = steps * 6, right = phase % 3 * 2 + 1, down = phase / 3 * 2 + 1
+        var samples: [UInt32] = []
+        samples.reserveCapacity(steps * steps)
+        for row in 0..<steps {
+            let line = baseAddress + (row * 6 + down) * height / parts * bytesPerRow
+            for column in 0..<steps {
+                let x = (column * 6 + right) * width / parts
+                samples.append(line.loadUnaligned(fromByteOffset: x * bytesPerElement, as: UInt32.self))
+            }
+        }
+        return samples
+    }
 }

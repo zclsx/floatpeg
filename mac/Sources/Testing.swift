@@ -22,6 +22,9 @@ extension AppDelegate {
         if defaults.bool(forKey: "test-hold") { Task { await testHold(pid) }; return }
         if defaults.bool(forKey: "test-cover") { Task { await testCover(pid) }; return }
         if defaults.bool(forKey: "test-uncover") { Task { await testUncover(pid) }; return }
+        if defaults.bool(forKey: "test-pace") { Task { await testPace(pid) }; return }
+        if defaults.bool(forKey: "test-setup") { Task { await testSetup(pid) }; return }
+        if defaults.bool(forKey: "test-still") { Task { await testStill(pid) }; return }
         if defaults.bool(forKey: "test-held") { Task { await testHeld(pid) }; return }
         if defaults.bool(forKey: "test-daily") { Task { await testDaily(pid) }; return }
         if defaults.bool(forKey: "test-typing") { Task { await testTyping(pid) }; return }

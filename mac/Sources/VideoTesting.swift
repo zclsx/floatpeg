@@ -294,6 +294,135 @@ extension AppDelegate {
         NSApp.terminate(nil)
     }
 
+    func testPace(_ pid: pid_t) async {
+        func now() -> Double { ProcessInfo.processInfo.systemUptime }
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        func cpu() -> Double {
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+        }
+        func measure(_ name: String, _ capture: WindowCapture) async {
+            let used = cpu(), start = now()
+            await wait(8)
+            Log.write("vt perf \(name) cpu=\(String(format: "%.2f", (cpu() - used) / (now() - start) * 100)) rate=\(capture.rate)")
+        }
+        let work = pid_t(UserDefaults.standard.integer(forKey: "test-work"))
+        guard let still = WindowInfo.visible().last(where: { $0.pid == work }), let target = TargetWindow.find(still) else { return Log.write("vt done no-window") }
+        pin(target)
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        await wait(2)
+        guard let whole = session as? PinSession else { return Log.write("vt done no-session") }
+        var last: [UInt32]?, changes: [(Double, Double)] = []
+        let end = now() + 20.5
+        while now() < end {
+            if let surface = whole.surface, surface.samples(phase: 4) != last {
+                last = surface.samples(phase: 4)
+                changes.append((now(), surface.redEdge * 1500))
+            }
+            await wait(0.004)
+        }
+        var burst: [(Double, Double)] = []
+        for change in changes + [(.infinity, 0)] {
+            if let previous = burst.last, change.0 - previous.0 > 1 {
+                if let first = burst.firstIndex(where: { $0.1 >= 0 }) { burst.removeFirst(first) }
+                let gaps = zip(burst.dropFirst(), burst).map { ($0.0 - $1.0) * 1000 }
+                if burst.count > 5 { Log.write("vt burst pictures=\(burst.count) firstSeenAt=\(Int(burst[0].1))ms longestGap=\(Int(gaps.max() ?? 0))ms") }
+                burst = []
+            }
+            burst.append(change)
+        }
+        session?.end(nil)
+        guard let video = await pinVideo(of: pid) else { return Log.write("vt done no-video") }
+        await measure("video", video.capture)
+        for round in 1...4 {
+            toggleConcealed()
+            if round == 1 { await wait(0.5); await measure("hidden-video", video.capture) } else { await wait(2.3) }
+            let before = video.surface?.samples(phase: 4), start = now()
+            toggleConcealed()
+            var fresh = -1.0, black = 0, blank = 0
+            while now() - start < 1 {
+                if fresh < 0, video.surface?.samples(phase: 4) != before { fresh = now() - start }
+                if (video.panel.picture.contents as? IOSurface)?.isBlack(in: video.crop ?? .zero) ?? true { black += 1 }
+                if !video.visible { blank += 1 }
+                await wait(0.004)
+            }
+            Log.write("vt reveal \(round) freshAfter=\(Int(fresh * 1000))ms black=\(black) invisible=\(blank) rate=\(video.capture.rate)")
+        }
+        session?.end(nil)
+        await wait(1.5)
+        Log.write("vt done pace")
+        NSApp.terminate(nil)
+    }
+
+    func testSetup(_ pid: pid_t) async {
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        func changes(_ surface: () -> IOSurface?) async -> Int {
+            var last: [UInt32]?, count = 0
+            let end = ProcessInfo.processInfo.systemUptime + 2
+            while ProcessInfo.processInfo.systemUptime < end {
+                if let next = surface()?.samples(phase: 4), next != last { (last, count) = (next, count + 1) }
+                await wait(0.004)
+            }
+            return count / 2
+        }
+        guard let video = await pinVideo(of: pid) else { return Log.write("vt done no-video") }
+        await Log.write("vt playing perSecond=\(changes { video.surface })")
+        toggleConcealed()
+        await wait(2)
+        WindowCapture.failures = 3
+        toggleConcealed()
+        await wait(3)
+        await Log.write("vt afterRefusals perSecond=\(changes { video.surface }) left=\(WindowCapture.failures)")
+        video.capture.breakDown()
+        await wait(3)
+        await Log.write("vt afterBreak perSecond=\(changes { video.surface }) visible=\(video.visible)")
+        session?.end(nil)
+        await wait(1.5)
+        guard let window = WindowInfo.visible().first(where: { $0.pid == pid }), let target = TargetWindow.find(window) else { return Log.write("vt done no-window") }
+        let original = target.bounds?.size ?? .zero
+        WindowCapture.startDelay = 1_500_000_000
+        for (round, size) in [CGSize(width: 900, height: 800), original].enumerated() {
+            pin(target)
+            await wait(1)
+            target.resize(to: size)
+            await wait(3)
+            let bounds = target.bounds?.size ?? .zero, whole = session as? PinSession, surface = whole?.surface
+            Log.write("vt startResize \(round) window=\(bounds) picture=\(surface?.width ?? 0)x\(surface?.height ?? 0)")
+            session?.end(nil)
+            await wait(0.5)
+        }
+        pin(target)
+        await wait(0.8)
+        session?.end(nil)
+        await wait(2.5)
+        Log.write("vt done setup")
+        NSApp.terminate(nil)
+    }
+
+    func testStill(_ pid: pid_t) async {
+        func cpu() -> Double {
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+        }
+        let work = pid_t(UserDefaults.standard.integer(forKey: "test-work"))
+        guard let still = WindowInfo.visible().last(where: { $0.pid == work }), let target = TargetWindow.find(still) else { return Log.write("vt done no-window") }
+        pin(target)
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        for name in ["still", "hidden-still"] {
+            if name == "hidden-still" { toggleConcealed() }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let used = cpu(), start = ProcessInfo.processInfo.systemUptime
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            Log.write("vt perf \(name) cpu=\(String(format: "%.2f", (cpu() - used) / (ProcessInfo.processInfo.systemUptime - start) * 100)) rate=\((session as? PinSession)?.capture.rate ?? 0)")
+        }
+        session?.end(nil)
+        Log.write("vt done still")
+        NSApp.terminate(nil)
+    }
+
     func testHeld(_ pid: pid_t) async {
         guard let panel = await pinVideo(of: pid)?.panel else { return Log.write("vt done no-video") }
         let start = ScreenSpace.mouse, frame = ScreenSpace.flip(panel.frame)
@@ -655,6 +784,19 @@ extension AppDelegate {
         work.orderOut(nil)
         Log.write("vt done hidden")
         NSApp.terminate(nil)
+    }
+}
+
+extension IOSurface {
+    var redEdge: Double {
+        guard lock(options: .readOnly, seed: nil) == 0 else { return -1 }
+        defer { unlock(options: .readOnly, seed: nil) }
+        let line = baseAddress + height * 3 / 4 * bytesPerRow
+        let edge = (0..<width).first {
+            let pixel = line.loadUnaligned(fromByteOffset: $0 * bytesPerElement, as: UInt32.self)
+            return pixel >> 16 & 0xFF > 180 && pixel >> 8 & 0xFF < 90 && pixel & 0xFF < 90
+        }
+        return edge.map { Double($0) / Double(width) * 700 / 640 } ?? -1
     }
 }
 
