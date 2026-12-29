@@ -294,7 +294,7 @@ mod probe {
                     Ok(found) => format!("{} {}", automation.CompareElements(found, &page).unwrap_or_default().as_bool(), found.CurrentName().unwrap_or_default()),
                     Err(error) => format!("{:?}", error.code()),
                 };
-                let address = page.GetCurrentPropertyValue(UIA_ValueValuePropertyId).and_then(|value| BSTR::try_from(&value)).unwrap_or_default();
+                let address = page.GetCurrentPropertyValue(UIA_ValueValuePropertyId).map(|value| value.Anonymous.Anonymous.Anonymous.bstrVal.to_string()).unwrap_or_default();
                 format!("video[{} hidden={}] page[{} hidden={} name={} value={address}] chain={steps} first_is_page={shown}",
                     area(&video), hidden(&video), area(&page), hidden(&page), page.CurrentName().unwrap_or_default())
             };
