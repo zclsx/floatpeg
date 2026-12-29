@@ -11,7 +11,7 @@
 Watch a build, a chat, a video, or a second editor without splitting the screen or switching back and forth.
 
 > [!NOTE]
-> FloatPeg is at an early stage (0.4.1). The download is a preview and is not notarized by Apple, so macOS asks you to approve it the first time.
+> FloatPeg is at an early stage (0.4.2). The download is a preview and is not notarized by Apple, so macOS asks you to approve it the first time.
 
 ## Features
 
@@ -50,7 +50,7 @@ If FloatPeg quits unexpectedly while the browser is hidden, open it again and th
 
 You need macOS 14 or later on Apple silicon.
 
-1. Download `FloatPeg-0.4.1-macos-arm64.zip` from [Releases](https://github.com/zclsx/floatpeg/releases) and unzip it.
+1. Download `FloatPeg-0.4.2-macos-arm64.zip` from [Releases](https://github.com/zclsx/floatpeg/releases) and unzip it.
 2. Move FloatPeg to your Applications folder and open it. macOS blocks it the first time.
 3. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 

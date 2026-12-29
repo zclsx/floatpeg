@@ -11,7 +11,7 @@
 看編譯進度、聊天、影片或另一個編輯器時，不必分割畫面，也不用來回切換。
 
 > [!NOTE]
-> FloatPeg 還在早期階段（0.4.1），下載版是預覽版，尚未經 Apple 公證，第一次開啟時需要手動允許。
+> FloatPeg 還在早期階段（0.4.2），下載版是預覽版，尚未經 Apple 公證，第一次開啟時需要手動允許。
 
 ## 功能
 
@@ -50,7 +50,7 @@
 
 需要 Apple 晶片的 Mac 和 macOS 14 以上。
 
-1. 從 [Releases](https://github.com/zclsx/floatpeg/releases) 下載 `FloatPeg-0.4.1-macos-arm64.zip` 並解壓縮。
+1. 從 [Releases](https://github.com/zclsx/floatpeg/releases) 下載 `FloatPeg-0.4.2-macos-arm64.zip` 並解壓縮。
 2. 把 FloatPeg 移到「應用程式」資料夾後開啟，第一次會被 macOS 擋下。
 3. 打開**系統設定 → 隱私權與安全性**，往下捲，按**強制打開**。
 
