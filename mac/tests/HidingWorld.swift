@@ -258,7 +258,7 @@ struct World {
         return nil
     }
 
-    private static func spread<Input, Output>(_ inputs: ArraySlice<Input>, _ work: @escaping (Input) -> Output) -> [Output] {
+    static func spread<Input, Output>(_ inputs: ArraySlice<Input>, _ work: @escaping (Input) -> Output) -> [Output] {
         let size = 2_000, base = inputs.startIndex, count = (inputs.count + size - 1) / size
         var parts = [[Output]](repeating: [], count: count)
         let lock = NSLock()
@@ -273,27 +273,45 @@ struct World {
     }
 
     static func explore() -> Int {
-        var worlds = [World()], origins = [(parent: 0, action: Action.wait)], seen: Set<[Int]> = [worlds[0].key], done = 0
-        while done < worlds.count {
-            let layer = worlds[done...]
-            let found = spread(layer) { world in
-                (world.problem(), Action.allCases.compactMap { action in world.after(action).map { (action, $0, $0.key) } })
-            }
-            if let bad = found.firstIndex(where: { $0.0 != nil }), let problem = found[bad].0 {
-                var steps: [String] = [], index = done + bad
-                while index > 0 { steps.insert("\(origins[index].action)", at: 0); index = origins[index].parent }
-                print("FAIL hiding: \(problem)\n  steps: \(steps.joined(separator: " > "))")
-                return 1
-            }
-            for (offset, item) in found.enumerated() {
-                for (action, world, key) in item.1 where seen.insert(key).inserted {
-                    worlds.append(world)
-                    origins.append((done + offset, action))
+        var layer = [World()], seen: Set<Mark> = [Mark(layer[0].key)], parents: [Int32] = [0], actions: [Action] = [.wait], first = 0
+        while !layer.isEmpty {
+            var next: [World] = []
+            for start in stride(from: 0, to: layer.count, by: 100_000) {
+                let found = spread(layer[start..<min(start + 100_000, layer.count)]) { world in
+                    (world.problem(), Action.allCases.compactMap { action in world.after(action).map { (action, $0, Mark($0.key)) } })
+                }
+                if let bad = found.firstIndex(where: { $0.0 != nil }), let problem = found[bad].0 {
+                    var steps: [String] = [], index = first + start + bad
+                    while index > 0 { steps.insert("\(actions[index])", at: 0); index = Int(parents[index]) }
+                    print("FAIL hiding: \(problem)\n  steps: \(steps.joined(separator: " > "))")
+                    return 1
+                }
+                for (offset, item) in found.enumerated() {
+                    for (action, world, mark) in item.1 where seen.insert(mark).inserted {
+                        next.append(world)
+                        parents.append(Int32(first + start + offset))
+                        actions.append(action)
+                    }
                 }
             }
-            done += layer.count
+            first += layer.count
+            layer = next
         }
-        print("PASS hiding (all \(worlds.count) reachable states)")
+        print("PASS hiding (all \(first) reachable states)")
         return 0
+    }
+}
+
+struct Mark: Hashable {
+    private let high: UInt64
+    private let low: UInt64
+
+    init(_ key: [Int]) {
+        var left = Dice(state: 1), right = Dice(state: 2)
+        for value in key {
+            left = Dice(state: left.next() ^ UInt64(bitPattern: Int64(value)))
+            right = Dice(state: right.next() ^ UInt64(bitPattern: Int64(value)))
+        }
+        (high, low) = (left.next(), right.next())
     }
 }
