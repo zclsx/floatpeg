@@ -26,7 +26,6 @@
 "relaunch.body" = "%1$@ 将退出并重新打开。终端会话和正在运行的任务会中断。请先保存工作进度。\n\n%2$@";
 "relaunch.confirm" = "重新打开";
 "common.cancel" = "取消";
-"video.loading" = "载入中…";
 "video.return" = "回到浏览器";
 "video.resize" = "拖动调整大小";
 "mirror.unpin" = "取消置顶";

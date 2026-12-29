@@ -74,6 +74,35 @@ struct TargetWindow {
         AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
     }
 
+    struct Page: Equatable {
+        let title: String?
+        let address: String?
+
+        func isSame(as other: Page) -> Bool { address != nil && address == other.address }
+
+        func isOther(than page: Page) -> Bool { address != nil && address != page.address }
+    }
+
+    var page: Page { Page(title: Self.string(element, kAXTitleAttribute), address: Self.string(element, kAXDocumentAttribute)) }
+
+    func isSame(_ window: AXUIElement) -> Bool { CFEqual(window, element) }
+
+    func webVideo(near frame: CGRect) -> WebVideo? { WebVideo.find(frame, in: element, pid: pid) }
+
+    func jump(to origin: CGPoint) {
+        if !NSWorkspace.shared.isVoiceOverEnabled, Self.isOn(appElement, Self.enhanced) { describePages(false) }
+        move(to: origin)
+    }
+
+    func describePages(_ on: Bool) { AXUIElementSetAttributeValue(appElement, Self.enhanced, on as CFBoolean) }
+
+    private static let enhanced = "AXEnhancedUserInterface" as CFString
+
+    private static func isOn(_ element: AXUIElement, _ attribute: CFString) -> Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, attribute, &value) == .success && value as? Bool == true
+    }
+
     func scroll(_ event: CGEvent) {
         guard let copy = event.copy(), let bounds else { return }
         if copy.getIntegerValueField(.scrollWheelEventScrollCount) == 0 {

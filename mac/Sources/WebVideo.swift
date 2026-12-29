@@ -13,9 +13,12 @@ struct WebVideo {
         }
     }
 
+    enum Presence { case shown, elsewhere, lost, unsure }
+
     private static let names = ["video", "player"]
     private static let smallest = CGSize(width: 240, height: 135)
     private static let deepest = 40
+    private static let mostVisits = 400
     private static let levels = 5
     private let app: AXUIElement
     private let element: AXUIElement
@@ -32,7 +35,30 @@ struct WebVideo {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         guard let hit = hit(app, point) else { return nil }
-        let path = ancestors(of: hit)
+        return on(ancestors(of: hit), at: point, app: app)
+    }
+
+    static func find(_ last: CGRect, in window: AXUIElement, pid: pid_t) -> WebVideo? {
+        let app = AXUIElementCreateApplication(pid), point = CGPoint(x: last.midX, y: last.midY)
+        var visits = 0
+        func search(_ path: [AXUIElement], inPage: Bool) -> WebVideo? {
+            visits += 1
+            guard visits < mostVisits, path.count < deepest * 2, let element = path.first else { return nil }
+            AXUIElementSetMessagingTimeout(element, 0.2)
+            let inPage = inPage || role(of: element) == "AXWebArea"
+            let path = role(of: element) == "AXWebArea" ? [element] : path
+            for child in (value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed() {
+                guard let frame = frame(of: child), frame.contains(point) else { continue }
+                if let found = search([child] + path, inPage: inPage) { return found }
+            }
+            guard inPage, let found = on(path, at: point, app: app),
+                  abs(found.frame.width - last.width) < 2, abs(found.frame.height - last.height) < 2 else { return nil }
+            return found
+        }
+        return search([window], inPage: false)
+    }
+
+    private static func on(_ path: [AXUIElement], at point: CGPoint, app: AXUIElement) -> WebVideo? {
         guard let page = path.last, role(of: page) == "AXWebArea" else { return nil }
         let videos = path.dropLast().compactMap { element -> (element: AXUIElement, frame: CGRect)? in
             guard isVideo(element), let frame = frame(of: element), frame.contains(point),
@@ -44,8 +70,26 @@ struct WebVideo {
         return WebVideo(app: app, element: video.element, container: container.element, page: page, frame: player(around: video.element, video.frame))
     }
 
+    var isLost: Bool {
+        var role: CFTypeRef?
+        let answer = AXUIElementCopyAttributeValue(page, kAXRoleAttribute as CFString, &role)
+        return answer != .success && answer != .cannotComplete
+    }
+
+    func sharesPage(with other: WebVideo) -> Bool { CFEqual(page, other.page) }
+
+    func presence(in target: TargetWindow) -> Presence {
+        #if TESTING
+        if Self.isStalled { return .unsure }
+        #endif
+        var window: CFTypeRef?
+        let answer = AXUIElementCopyAttributeValue(page, kAXWindowAttribute as CFString, &window)
+        if answer == .success, let window { return target.isSame(window as! AXUIElement) ? .shown : .elsewhere }
+        return answer == .cannotComplete ? .unsure : isLost ? .lost : .elsewhere
+    }
+
     func frameInsidePage() -> CGRect? {
-        guard let frame = Self.frame(of: element), let area = Self.frame(of: page),
+        guard Self.value(page, kAXWindowAttribute) != nil, let frame = Self.frame(of: element), let area = Self.frame(of: page),
               frame.width >= 40, frame.height >= 40, area.insetBy(dx: -2, dy: -2).contains(frame) else { return nil }
         if let seen = memory.seen, seen.video == frame, seen.page == area { return seen.player }
         let outer = Self.player(around: element, frame)
@@ -53,6 +97,20 @@ struct WebVideo {
         memory.seen = (frame, area, player)
         return player
     }
+
+    #if TESTING
+    nonisolated(unsafe) static var isStalled = false
+    var probe: String {
+        var path = [page], broken: [String] = []
+        while path.count < 80, let next = Self.value(path.last!, kAXParentAttribute) { path.append(next as! AXUIElement) }
+        for (child, parent) in zip(path, path.dropFirst()) {
+            let children = Self.value(parent, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if !children.contains(where: { CFEqual($0, child) }) { broken.append(Self.role(of: parent) ?? "nil") }
+        }
+        let window = Self.value(page, kAXWindowAttribute).map { $0 as! AXUIElement }
+        return "role=\(Self.role(of: page) ?? "nil") frame=\(Self.frame(of: page) ?? .zero) chain=\(path.count) top=\(Self.role(of: path.last!) ?? "nil") broken=\(broken) window=\(window != nil) title=\(window.flatMap { Self.value($0, kAXTitleAttribute) as? String } ?? "nil") page=\(Self.value(page, kAXTitleAttribute) as? String ?? "nil") doc=\(window.flatMap { Self.value($0, "AXDocument") as? String } ?? "nil") url=\(Self.value(page, "AXURL") as? URL as Any)"
+    }
+    #endif
 
     private static func player(around element: AXUIElement, _ video: CGRect) -> CGRect {
         var player = video, current = element

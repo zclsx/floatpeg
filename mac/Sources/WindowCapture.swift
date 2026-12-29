@@ -2,7 +2,13 @@ import AppKit
 import ScreenCaptureKit
 
 final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
-    var onFrame: ((IOSurface) -> Void)?
+    struct Picture: @unchecked Sendable {
+        let surface: IOSurface
+        fileprivate let buffer: CMSampleBuffer
+        var time: TimeInterval { buffer.presentationTimeStamp.seconds }
+    }
+
+    var onFrame: ((Picture) -> Void)?
     var onStop: ((Error) -> Void)?
     private var stream: SCStream?
     private var isRunning = false
@@ -19,7 +25,10 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let includesChildren: Bool
     private let queue = DispatchQueue(label: "floatpeg.capture", qos: .userInteractive)
 
-    init(includesChildren: Bool = true) { self.includesChildren = includesChildren }
+    init(includesChildren: Bool = true, patience: TimeInterval = CapturePace.patience) {
+        self.includesChildren = includesChildren
+        pace.patience = patience
+    }
 
     private static func find(_ windowID: CGWindowID) async throws -> SCWindow? {
         for onScreenOnly in [true, false] {
@@ -105,11 +114,11 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     @MainActor
-    private func received(_ surface: IOSurface, _ samples: [UInt32], phase: Int, from source: SCStream) {
+    private func received(_ picture: Picture, _ samples: [UInt32], phase: Int, from source: SCStream) {
         guard source === stream, let onFrame else { return }
         pace.saw(samples, phase: phase, at: ProcessInfo.processInfo.systemUptime)
         follow()
-        onFrame(surface)
+        onFrame(picture)
     }
 
     @MainActor
@@ -127,6 +136,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: rate)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = false
+        configuration.queueDepth = 6
         configuration.ignoreShadowsSingleWindow = true
         configuration.backgroundColor = .clear
         if #available(macOS 14.2, *) { configuration.includeChildWindows = includesChildren }
@@ -137,7 +147,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let pixels = buffer.imageBuffer,
               let surface = CVPixelBufferGetIOSurface(pixels)?.takeUnretainedValue() else { return }
         turn = (turn + 1) % IOSurface.phases
-        let picture = unsafeBitCast(surface, to: IOSurface.self), phase = turn, samples = picture.samples(phase: phase)
+        let picture = Picture(surface: unsafeBitCast(surface, to: IOSurface.self), buffer: buffer), phase = turn, samples = picture.surface.samples(phase: phase)
         DispatchQueue.main.async { self.received(picture, samples, phase: phase, from: stream) }
     }
 

@@ -7,6 +7,7 @@ struct CapturePace {
     static let patience: TimeInterval = 2
     static let tolerance = 4
 
+    var patience = Self.patience
     var isHidden = false
     private var samples: [Int: [UInt32]] = [:]
     private var changedAt = -TimeInterval.infinity
@@ -35,6 +36,20 @@ struct CapturePace {
         if UserDefaults.standard.bool(forKey: "test-fixed-rate") { return Self.full }
         #endif
         if isHidden { return Self.hidden }
-        return now - changedAt < Self.patience ? Self.full : Self.still
+        return now - changedAt < patience ? Self.full : Self.still
+    }
+}
+
+struct CaptureRestarts {
+    static let most = 5
+    static let calm: TimeInterval = 60
+    private var count = 0
+    private var last: TimeInterval?
+
+    mutating func allows(at now: TimeInterval) -> Bool {
+        if let last, now - last > Self.calm { count = 0 }
+        last = now
+        count += 1
+        return count <= Self.most
     }
 }

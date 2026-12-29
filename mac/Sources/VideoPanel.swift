@@ -14,9 +14,8 @@ final class VideoPanel: NSPanel {
     static let cornerRadius: CGFloat = 10
     var adjusted = false
     fileprivate(set) var ratio: CGFloat
-    var isBlank: Bool { notice.isHidden && picture.contents == nil }
+    var isBlank: Bool { picture.contents == nil }
     let picture = CALayer()
-    private let notice = NSTextField(labelWithString: L("video.loading"))
 
     init(actions: VideoPanelDelegate, frame: CGRect) {
         ratio = frame.height / frame.width
@@ -29,15 +28,7 @@ final class VideoPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .none
-        let view = VideoView(actions: actions, picture: picture)
-        contentView = view
-        notice.textColor = .white
-        notice.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(notice)
-        NSLayoutConstraint.activate([
-            notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            notice.centerYAnchor.constraint(equalTo: view.centerYAnchor)
-        ])
+        contentView = VideoView(actions: actions, picture: picture)
         if let saved = Settings.floatFrame,
            let place = FloatShape.restored(saved, ratio: ratio, screens: NSScreen.screens.map(\.visibleFrame)) {
             setFrame(place, display: false)
@@ -85,12 +76,15 @@ final class VideoPanel: NSPanel {
     }
 
     func show(_ surface: IOSurface, crop: CGRect) {
-        notice.isHidden = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         picture.contents = surface
-        picture.contentsRect = CGRect(x: crop.minX, y: 1 - crop.maxY, width: crop.width, height: crop.height)
+        picture.contentsRect = Self.contentsRect(of: crop)
         CATransaction.commit()
+    }
+
+    static func contentsRect(of crop: CGRect) -> CGRect {
+        CGRect(x: crop.minX, y: 1 - crop.maxY, width: crop.width, height: crop.height)
     }
 }
 

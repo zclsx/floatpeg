@@ -15,7 +15,7 @@ enum HiddenWindow {
     static func putAway(_ target: TargetWindow, home: Home) {
         records.hold(target.id, pid: target.pid, home: home)
         save()
-        target.move(to: Screens.current.corner)
+        target.jump(to: Screens.current.corner)
     }
 
     static func release() {
@@ -27,7 +27,7 @@ enum HiddenWindow {
         for id in records.waiting {
             guard let record = records.all[id] else { continue }
             let target = TargetWindow.find(id: id, pid: record.pid, appName: "")
-            guard let origin = records.rescue(id, ScreenSpace.bounds(of: id), isFull: target?.isFullScreen ?? false, isRetry: isRetry, on: .current) else { continue }
+            guard let origin = records.rescue(id, ScreenSpace.bounds(of: id, ownedBy: record.pid), isFull: target?.isFullScreen ?? false, isRetry: isRetry, on: .current) else { continue }
             target?.move(to: origin)
             Log.write("bringing back window=\(id)")
         }

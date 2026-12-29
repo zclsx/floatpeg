@@ -6,8 +6,9 @@ enum ScreenSpace {
         return CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    static func bounds(of window: CGWindowID) -> CGRect? {
+    static func bounds(of window: CGWindowID, ownedBy pid: pid_t? = nil) -> CGRect? {
         guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]],
+              pid == nil || list.first?[kCGWindowOwnerPID as String] as? pid_t == pid,
               let raw = list.first?[kCGWindowBounds as String] as? NSDictionary else { return nil }
         return CGRect(dictionaryRepresentation: raw)
     }

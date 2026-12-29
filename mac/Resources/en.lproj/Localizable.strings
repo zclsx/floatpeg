@@ -26,7 +26,6 @@
 "relaunch.body" = "%1$@ will quit and reopen. Terminal sessions and running tasks will be interrupted. Save your work first.\n\n%2$@";
 "relaunch.confirm" = "Reopen";
 "common.cancel" = "Cancel";
-"video.loading" = "Loading…";
 "video.return" = "Back to the browser";
 "video.resize" = "Drag to resize";
 "mirror.unpin" = "Unpin";

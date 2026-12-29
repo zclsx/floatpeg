@@ -18,8 +18,9 @@ final class PinSession: Session {
     }
     private var ended = false
     private var hasFrame = false
-    private var restarts = 0
-    private(set) var surface: IOSurface?
+    private var restarts = CaptureRestarts()
+    private var picture: WindowCapture.Picture?
+    var surface: IOSurface? { picture?.surface }
     private var dragging = false
     private var dragTarget = CGPoint.zero
     private var settleDeadline: Date?
@@ -31,15 +32,15 @@ final class PinSession: Session {
     }
 
     func start() {
-        capture.onFrame = { [weak self] surface in
+        capture.onFrame = { [weak self] picture in
             guard let self else { return }
-            self.surface = surface
-            panel.show(surface)
+            self.picture = picture
+            panel.show(picture.surface)
             if !hasFrame {
                 hasFrame = true
                 panel.invalidateShadow()
                 refresh()
-                if !ended { BorderPanel.flash(around: panel.frame, cornerRadius: surface.cornerRadius(pointWidth: bounds.width)) }
+                if !ended { BorderPanel.flash(around: panel.frame, cornerRadius: picture.surface.cornerRadius(pointWidth: bounds.width)) }
             }
         }
         capture.onStop = { [weak self] error in self?.captureStopped(error) }
@@ -80,8 +81,7 @@ final class PinSession: Session {
     private func captureStopped(_ error: Error) {
         Log.write("capture stopped: \(error.localizedDescription)")
         guard !ended else { return }
-        guard target.bounds != nil, restarts < 5 else { return end(L("error.captureStopped")) }
-        restarts += 1
+        guard target.bounds != nil, restarts.allows(at: ProcessInfo.processInfo.systemUptime) else { return end(L("error.captureStopped")) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, !ended else { return }
             startCapture()

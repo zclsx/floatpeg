@@ -59,6 +59,16 @@ struct LogicTests {
             }
             return nil
         }
+        check("capture gives up only after repeated failures close together") { dice in
+            var restarts = CaptureRestarts(), now = 100.0, run = 0
+            for _ in 0..<30 {
+                let gap = dice.number(0...3) < 2 ? dice.number(1...60) : dice.number(61...9000)
+                now += gap
+                run = gap > CaptureRestarts.calm ? 1 : run + 1
+                if restarts.allows(at: now) != (run <= CaptureRestarts.most) { return "failure \(run) after \(gap)" }
+            }
+            return nil
+        }
         check("resizing any number of times keeps the shape") { dice in
             let ratio = dice.number(300...1000) / 1000, start = dice.number(200...1700)
             var frame = CGRect(x: 0, y: 0, width: start, height: (start * ratio).rounded())

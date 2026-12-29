@@ -29,7 +29,7 @@ final class KeyRelay {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard NSApp.keyWindow == nil, let self else { return event }
+            guard NSApp.keyWindow == nil, let self, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != Self.mark else { return event }
             keep(event)
             if !isHolding { deliver() }
             return nil
