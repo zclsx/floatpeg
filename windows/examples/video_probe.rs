@@ -17,13 +17,14 @@ mod probe {
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
-    use windows::core::{w, BOOL, PCWSTR};
+    use windows::core::{w, BOOL, BSTR, PCWSTR};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::*;
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -44,14 +45,15 @@ mod probe {
         top: i32,
         width: i32,
         height: i32,
+        moves: i32,
     }
 
     impl Beat {
         fn parse(text: &str) -> Option<Beat> {
             let v: Vec<i32> = text.split(',').map(|part| part.parse().ok()).collect::<Option<_>>()?;
-            (v.len() == 11).then(|| Beat {
+            (v.len() == 12).then(|| Beat {
                 ready: v[0], frames: v[1], paints: v[2], clicks: v[3], keys: v[4], visible: v[5], focused: v[6],
-                left: v[7], top: v[8], width: v[9], height: v[10],
+                left: v[7], top: v[8], width: v[9], height: v[10], moves: v[11],
             })
         }
     }
@@ -98,9 +100,9 @@ mod probe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let mut report = Report(String::new());
-        report.line("FloatPeg video probe 2".into());
+        report.line("FloatPeg video probe 3".into());
         for (name, path) in browsers() {
-            for steady in [false, true] {
+            for steady in [false] {
                 report.line(format!("== {name} steady={steady}"));
                 if let Err(problem) = check(&mut report, name, &path, steady) {
                     report.line(format!("stopped: {problem}"));
@@ -140,6 +142,7 @@ mod probe {
                             }
                             ""
                         }
+                        None if path == "/other" => "<title>Other page</title><h1>Other</h1>",
                         None => PAGE,
                     };
                     let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
@@ -150,7 +153,7 @@ mod probe {
         Ok((port, last))
     }
 
-    fn check(report: &mut Report, name: &str, path: &PathBuf, steady: bool) -> Result<(), String> {
+    fn check(report: &mut Report, _name: &str, path: &PathBuf, steady: bool) -> Result<(), String> {
         let (port, last) = serve().map_err(|error| error.to_string())?;
         let profile = std::env::temp_dir().join(format!("floatpeg-probe-{port}"));
         let mut command = Command::new(path);
@@ -162,7 +165,7 @@ mod probe {
             command.args(["--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion"]);
         }
         let child = command.arg(format!("http://127.0.0.1:{port}/")).spawn().map_err(|error| error.to_string())?;
-        let _browser = Browser(child, profile);
+        let browser = Browser(child, profile);
         let read = || *last.lock().unwrap();
         let started = Instant::now();
         while read().ready == 0 || read().frames < 5 {
@@ -188,7 +191,7 @@ mod probe {
             fSourceClientAreaOnly: false.into(),
         };
         unsafe { DwmUpdateThumbnailProperties(thumbnail, &properties) }.map_err(|error| format!("thumbnail: {error}"))?;
-        for mode in [Mode::Shown, Mode::Covered, Mode::Corner, Mode::Outside, Mode::Clear, Mode::ClearCovered, Mode::ClearOnTop] {
+        for mode in [Mode::ClearOnTop] {
             let area = if mode.is_covered() {
                 RECT { left: 0, top: 0, right: unsafe { GetSystemMetrics(SM_CXSCREEN) }, bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) } }
             } else {
@@ -199,34 +202,140 @@ mod probe {
             hide(window, mode)?;
             raise(float);
             pump(1500);
-            let before = read();
-            let pictures = watch(Duration::from_secs(3));
-            save(&format!("probe-{name}-{steady}-{mode:?}.bmp"));
-            let after = read();
-            let front = unsafe { GetForegroundWindow() };
-            click(window, source);
-            pump(700);
-            let clicked = read();
-            press(window);
-            pump(700);
-            let pressed = read();
-            let kept = unsafe { GetForegroundWindow() } == front;
-            report.line(format!(
-                "{mode:?}: video={}/3s paint={}/3s float={}/3s page_visible={} page_focused={} clicks={} keys={} front_kept={kept} other_in_front={} at={:?}",
-                after.frames - before.frames, after.paints - before.paints, pictures, after.visible, after.focused,
-                clicked.clicks - after.clicks, pressed.keys - clicked.keys, front == other, bounds(window)
-            ));
+            let front = |label: &str| {
+                let now = unsafe { GetForegroundWindow() };
+                format!("{label}={}", if now == other { "other" } else if now == window { "browser" } else { "none" })
+            };
+            let mut lines = Vec::new();
+            for round in 0..3 {
+                focus(other);
+                tap(&[VK_F24]);
+                pump(300);
+                let start = read();
+                press(window);
+                pump(600);
+                let keyed = read();
+                lines.push(format!("round {round} key without click: keys={} {}", keyed.keys - start.keys, front("front")));
+                hover(window, source);
+                pump(400);
+                let hovered = read();
+                lines.push(format!("  hover: moves={} {}", hovered.moves - keyed.moves, front("front")));
+                click(window, source);
+                pump(20);
+                let soon = front("soon");
+                pump(600);
+                let clicked = read();
+                lines.push(format!("  click: clicks={} focused={} {soon} {}", clicked.clicks - hovered.clicks, clicked.focused, front("later")));
+                let given = unsafe { SetForegroundWindow(other) }.as_bool();
+                pump(300);
+                let returned = front("front");
+                press(window);
+                pump(600);
+                let last = read();
+                lines.push(format!("  give back: accepted={given} {returned} focused={} then key: keys={} {}", last.focused, last.keys - clicked.keys, front("front")));
+            }
+            for line in lines {
+                report.line(line);
+            }
             restore(window, home, mode);
             unsafe {
                 let _ = DestroyWindow(other);
             }
             pump(800);
         }
+        if let Err(error) = tabs(report, window, home, beat, path, &browser.1, port) {
+            report.line(format!("tabs: {error}"));
+        }
         unsafe {
             let _ = DwmUnregisterThumbnail(thumbnail);
             let _ = DestroyWindow(float);
         }
         Ok(())
+    }
+
+    fn tabs(report: &mut Report, window: HWND, home: RECT, beat: Beat, path: &PathBuf, profile: &PathBuf, port: u16) -> windows::core::Result<()> {
+        let automation: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }?;
+        let walker = unsafe { automation.ControlViewWalker() }?;
+        raise(window);
+        focus(window);
+        pump(500);
+        let point = POINT { x: home.left + beat.left + beat.width - 60, y: home.top + beat.top + beat.height - 60 };
+        let video = unsafe { automation.ElementFromPoint(point) }?;
+        let mut page = video.clone();
+        while unsafe { page.CurrentAutomationId() }?.to_string() != "RootWebArea" {
+            page = unsafe { walker.GetParentElement(&page) }?;
+        }
+        let root = unsafe { automation.ElementFromHandle(window) }?;
+        let same = unsafe { automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from("RootWebArea"))) }?;
+        let mut look = |label: &str| {
+            let started = Instant::now();
+            let state = unsafe {
+                let area = |element: &IUIAutomationElement| match element.CurrentBoundingRectangle() {
+                    Ok(area) => format!("{},{} {}x{}", area.left - home.left, area.top - home.top, area.right - area.left, area.bottom - area.top),
+                    Err(error) => format!("{:?}", error.code()),
+                };
+                let hidden = |element: &IUIAutomationElement| match element.CurrentIsOffscreen() {
+                    Ok(value) => value.as_bool().to_string(),
+                    Err(error) => format!("{:?}", error.code()),
+                };
+                let mut top = page.clone();
+                let mut steps = 0;
+                while let Ok(next) = walker.GetParentElement(&top) {
+                    if automation.CompareElements(&next, &root).unwrap_or_default().as_bool() {
+                        steps += 100;
+                        break;
+                    }
+                    top = next;
+                    steps += 1;
+                    if steps > 60 { break; }
+                }
+                let first = root.FindFirst(TreeScope_Descendants, &same);
+                let shown = match &first {
+                    Ok(found) => format!("{} {}", automation.CompareElements(found, &page).unwrap_or_default().as_bool(), found.CurrentName().unwrap_or_default()),
+                    Err(error) => format!("{:?}", error.code()),
+                };
+                let address = page.GetCurrentPropertyValue(UIA_ValueValuePropertyId).and_then(|value| BSTR::try_from(&value)).unwrap_or_default();
+                format!("video[{} hidden={}] page[{} hidden={} name={} value={address}] chain={steps} first_is_page={shown}",
+                    area(&video), hidden(&video), area(&page), hidden(&page), page.CurrentName().unwrap_or_default())
+            };
+            report.line(format!("tab {label}: {state} took={}ms", started.elapsed().as_millis()));
+        };
+        look("shown");
+        let _ = Command::new(path).arg(format!("--user-data-dir={}", profile.display())).arg(format!("http://127.0.0.1:{port}/other")).status();
+        for time in 0..6 {
+            pump(300);
+            look(&format!("other {time}"));
+        }
+        focus(window);
+        tap(&[VK_CONTROL, VK_1]);
+        for time in 0..4 {
+            pump(300);
+            look(&format!("back {time}"));
+        }
+        let transparent = hide(window, Mode::ClearOnTop);
+        pump(700);
+        look(&format!("transparent {transparent:?}"));
+        restore(window, home, Mode::ClearOnTop);
+        Ok(())
+    }
+
+    fn tap(keys: &[VIRTUAL_KEY]) {
+        let key = |key: &VIRTUAL_KEY, flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, dwFlags: flags, ..Default::default() } } };
+        let mut inputs: Vec<INPUT> = keys.iter().map(|code| key(code, KEYBD_EVENT_FLAGS(0))).collect();
+        inputs.extend(keys.iter().rev().map(|code| key(code, KEYEVENTF_KEYUP)));
+        unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    }
+
+    fn hover(window: HWND, source: RECT) {
+        let frame = bounds(window);
+        for step in 0..3 {
+            let mut place = POINT { x: frame.left + source.left + 80 + step * 20, y: frame.top + source.top + 80 };
+            unsafe {
+                let _ = ScreenToClient(window, &mut place);
+                let _ = PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), LPARAM(((place.y as u16 as isize) << 16) | place.x as u16 as isize));
+            }
+            pump(40);
+        }
     }
 
     fn hide(window: HWND, mode: Mode) -> Result<(), String> {
@@ -264,6 +373,7 @@ mod probe {
     }
 
     fn focus(window: HWND) {
+        unsafe { let _ = SetForegroundWindow(window); }
         let key = |flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_F24, dwFlags: flags, ..Default::default() } } };
         unsafe {
             SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);

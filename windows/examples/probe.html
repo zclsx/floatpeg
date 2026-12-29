@@ -2,11 +2,12 @@
 <style>body{margin:0;background:#fff;font:16px sans-serif;height:3000px}#movie_player{position:absolute;left:40px;top:60px;width:640px;height:360px;background:#000}video{width:100%;height:100%;display:block}</style>
 <div id="movie_player" tabindex="-1"><video muted loop playsinline></video></div>
 <script>
-const video = document.querySelector('video'), state = { frames: 0, paints: 0, clicks: 0, keys: 0, ready: 0 };
+const video = document.querySelector('video'), state = { frames: 0, paints: 0, clicks: 0, keys: 0, moves: 0, ready: 0 };
 const paint = () => { state.paints++; requestAnimationFrame(paint); };
 const count = () => { state.frames++; video.requestVideoFrameCallback(count); };
 paint();
 addEventListener('mousedown', () => state.clicks++, true);
+addEventListener('mousemove', () => state.moves++, true);
 addEventListener('keydown', () => state.keys++, true);
 const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), pen = canvas.getContext('2d');
 let step = 0;
@@ -29,7 +30,7 @@ setTimeout(() => recorder.stop(), 3000);
 const beat = () => {
   const box = video.getBoundingClientRect(), scale = devicePixelRatio, side = (outerWidth - innerWidth) / 2;
   const values = [state.ready, state.frames, state.paints, state.clicks, state.keys, document.visibilityState === 'visible' ? 1 : 0, document.hasFocus() ? 1 : 0,
-    Math.round((side + box.left) * scale), Math.round((outerHeight - innerHeight - side + box.top) * scale), Math.round(box.width * scale), Math.round(box.height * scale)];
+    Math.round((side + box.left) * scale), Math.round((outerHeight - innerHeight - side + box.top) * scale), Math.round(box.width * scale), Math.round(box.height * scale), state.moves];
   fetch('/beat?' + values.join(',')).catch(() => {});
 };
 new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100)']))).onmessage = beat;
