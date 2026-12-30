@@ -5,7 +5,7 @@ use crate::strings::{self, Language};
 use crate::surface::graphics;
 use crate::target::{is_topmost, Pin, Target};
 use crate::view::{glyph, Icon, Theme, View};
-use crate::{app::Slot, tray};
+use crate::{shortcut::Slot, tray};
 use std::{fs, path::Path};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -107,7 +107,7 @@ fn panels_render() {
         for dark in [true, false] {
             let theme = Theme { dark, glass: false, accent: 0x0078D4 };
             let menu = |pinned: bool, expanded: bool| {
-                panels::menu(&MenuState { pinned: pinned.then(|| &samples[0].0), windows: &samples, message: None, expanded, offset: 0 })
+                panels::menu(&MenuState { pinned: pinned.then(|| &samples[0].0), windows: &samples, message: None, concealed: false, expanded, offset: 0 })
             };
             let recording = SettingsState { recording: Some(Slot::Pin), warning: Some(strings::tr("settings.duplicate")) };
             for (name, mut view) in [

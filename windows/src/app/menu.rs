@@ -42,9 +42,11 @@ impl App {
     }
 
     pub(super) fn layout_menu(&mut self) {
+        let concealed = self.is_concealed();
         let Some(menu) = &mut self.menu else { return };
         let view = panels::menu(&MenuState {
-            pinned: self.pin.as_ref().map(|pin| &pin.target),
+            pinned: self.pinned.target(),
+            concealed,
             windows: &menu.windows,
             message: self.message.as_deref(),
             expanded: menu.expanded,
@@ -72,11 +74,11 @@ impl App {
     }
 
     pub(super) fn scroll(&mut self, down: bool) {
+        let pinned = self.pinned.target().map(|pinned| pinned.window);
         let Some(menu) = &mut self.menu else { return };
         if !menu.expanded {
             return;
         }
-        let pinned = self.pin.as_ref().map(|pin| pin.target.window);
         let total = menu.windows.iter().filter(|(target, _)| Some(target.window) != pinned).count();
         let offset = if down { menu.offset + 1 } else { menu.offset.saturating_sub(1) };
         menu.offset = offset.min(panels::last_offset(total));

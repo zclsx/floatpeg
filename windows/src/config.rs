@@ -1,26 +1,25 @@
-use crate::shortcut::Shortcut;
+use crate::shape::Area;
+use crate::shortcut::{Shortcut, Slot};
 use crate::strings::Language;
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, BOOL, HSTRING, PCWSTR};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 const ROOT: PCWSTR = w!("Software\\FloatPeg");
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 const DWM: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 
-pub fn pin_shortcut() -> Shortcut {
-    number(ROOT, w!("PinShortcut")).and_then(Shortcut::unpack).unwrap_or(Shortcut::PIN)
+pub fn shortcut(slot: Slot) -> Shortcut {
+    number(ROOT, slot.setting()).and_then(Shortcut::unpack).unwrap_or_else(|| slot.standard())
 }
 
-pub fn pick_shortcut() -> Shortcut {
-    number(ROOT, w!("PickShortcut")).and_then(Shortcut::unpack).unwrap_or(Shortcut::PICK)
-}
-
-pub fn set_shortcuts(pin: Shortcut, pick: Shortcut) {
-    set_number(w!("PinShortcut"), pin.pack());
-    set_number(w!("PickShortcut"), pick.pack());
+pub fn set_shortcuts(shortcuts: [Shortcut; 3]) {
+    for (slot, shortcut) in Slot::ALL.into_iter().zip(shortcuts) {
+        set_number(slot.setting(), shortcut.pack());
+    }
 }
 
 pub fn language() -> Option<Language> {
@@ -36,6 +35,47 @@ pub fn set_language(language: Option<Language>) {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("Language"));
         },
     }
+}
+
+pub fn float_area() -> Option<Area> {
+    let [x, y, w, h] = numbers(&text(ROOT, w!("FloatArea"))?)?;
+    (w > 0 && h > 0).then(|| Area::new(x as i32, y as i32, w as i32, h as i32))
+}
+
+pub fn set_float_area(area: Area) {
+    set_text(ROOT, w!("FloatArea"), &format!("{} {} {} {}", area.x, area.y, area.w, area.h));
+}
+
+pub fn hidden() -> Option<(isize, u32, bool, u32)> {
+    let [window, process, was_topmost, added] = numbers(&text(ROOT, w!("HiddenWindow"))?)?;
+    Some((window as isize, process as u32, was_topmost != 0, added as u32))
+}
+
+pub fn remember_hidden((window, process, was_topmost, added): (isize, u32, bool, u32)) -> bool {
+    set_text(ROOT, w!("HiddenWindow"), &format!("{window} {process} {} {added}", was_topmost as u8))
+}
+
+pub fn forget_hidden() {
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("HiddenWindow"));
+    }
+}
+
+fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
+    let values: Vec<i64> = text.split(' ').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+    values.try_into().ok()
+}
+
+pub fn uses_transparency() -> bool {
+    number(PERSONALIZE, w!("EnableTransparency")) != Some(0)
+}
+
+pub fn uses_animation() -> bool {
+    let mut on = BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default());
+    }
+    on.as_bool()
 }
 
 pub fn take_first_run() -> bool {
@@ -102,10 +142,8 @@ fn text(key: PCWSTR, name: PCWSTR) -> Option<String> {
     }
 }
 
-fn set_text(key: PCWSTR, name: PCWSTR, value: &str) {
+fn set_text(key: PCWSTR, name: PCWSTR, value: &str) -> bool {
     let value = HSTRING::from(value);
     let size = (value.len() as u32 + 1) * 2;
-    unsafe {
-        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(value.as_ptr().cast()), size);
-    }
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(value.as_ptr().cast()), size) }.is_ok()
 }

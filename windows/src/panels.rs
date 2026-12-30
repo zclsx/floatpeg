@@ -1,6 +1,7 @@
-use crate::app::{Command, Slot};
+use crate::app::Command;
 use crate::canvas::{Graphics, Rect};
 use crate::config;
+use crate::shortcut::Slot;
 use crate::strings::{tr, tr_with, Language};
 use crate::target::Target;
 use crate::view::{glyph, Icon, Kind, Role, View};
@@ -13,6 +14,7 @@ const PAGE: usize = 10;
 
 pub struct MenuState<'a> {
     pub pinned: Option<&'a Target>,
+    pub concealed: bool,
     pub windows: &'a [(Target, Icon)],
     pub message: Option<&'a str>,
     pub expanded: bool,
@@ -34,14 +36,15 @@ pub fn menu(state: &MenuState) -> View {
         let icon = current.map(|(_, icon)| icon.clone()).unwrap_or(Icon::Glyph(glyph::WINDOW));
         let kind = Kind::Pinned { icon, title, detail: tr_with("menu.pinned", &pinned.app), trailing: tr("menu.unpin") };
         rows.push((kind, Some(Command::Unpin)));
+        let (icon, key) = if state.concealed { (glyph::SHOW, "menu.show") } else { (glyph::HIDE, "menu.hide") };
+        rows.push((row(Icon::Glyph(icon), tr(key), config::shortcut(Slot::Hide).label()), Some(Command::Conceal)));
         rows.push((Kind::Divider, None));
     }
     if let Some(message) = state.message {
         rows.push((Kind::Note(message.to_string()), None));
     }
-    let shortcuts = (config::pin_shortcut().label(), config::pick_shortcut().label());
-    rows.push((row(Icon::Glyph(glyph::PIN), tr("menu.pinCurrent"), shortcuts.0), Some(Command::ToggleLast)));
-    rows.push((row(Icon::Glyph(glyph::POINTER), tr("menu.pick"), shortcuts.1), Some(Command::Pick)));
+    rows.push((row(Icon::Glyph(glyph::PIN), tr("menu.pinCurrent"), config::shortcut(Slot::Pin).label()), Some(Command::ToggleLast)));
+    rows.push((row(Icon::Glyph(glyph::POINTER), tr("menu.pick"), config::shortcut(Slot::Pick).label()), Some(Command::Pick)));
     rows.push((Kind::Divider, None));
     rows.push((Kind::Header(tr(if state.expanded { "menu.all" } else { "menu.recent" })), None));
     let others: Vec<&(Target, Icon)> = state.windows.iter().filter(|(target, _)| !same(target)).collect();
@@ -79,12 +82,11 @@ pub fn settings(state: &SettingsState, graphics: &Graphics) -> View {
     view.add(Kind::Close, Rect::new(WIDTH - 42.0, 8.0, 34.0, 28.0), Some(Command::Close(Role::Settings)));
     view.add(Kind::Title(tr("settings.title")), Rect::new(EDGE, 22.0, 300.0, 28.0), None);
     let mut y = 66.0;
-    view.add(Kind::Label(tr("settings.pin")), label(y), None);
-    view.add(shortcut(Slot::Pin, config::pin_shortcut().label()), control(y), Some(Command::BeginRecord(Slot::Pin)));
-    y += 40.0;
-    view.add(Kind::Label(tr("settings.pick")), label(y), None);
-    view.add(shortcut(Slot::Pick, config::pick_shortcut().label()), control(y), Some(Command::BeginRecord(Slot::Pick)));
-    y += 40.0;
+    for slot in Slot::ALL {
+        view.add(Kind::Label(tr(slot.title())), label(y), None);
+        view.add(shortcut(slot, config::shortcut(slot).label()), control(y), Some(Command::BeginRecord(slot)));
+        y += 40.0;
+    }
     let reset = tr("settings.reset");
     let width = (graphics.measure(&reset, crate::view::BODY) + 28.0).max(CONTROL);
     if let Some(warning) = &state.warning {

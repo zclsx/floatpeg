@@ -1,7 +1,13 @@
 mod menu;
 mod settings;
+mod video;
 
-use crate::shortcut::Shortcut;
+use crate::browser::Browser;
+use crate::float::{self, Event};
+use crate::hidden::Hidden;
+use crate::picker::Choice;
+use crate::pinned::Pinned;
+use crate::shortcut::Slot;
 use crate::strings::{self, tr, tr_with, Language};
 use crate::surface;
 use crate::target::{self, Pin, Target};
@@ -9,6 +15,7 @@ use crate::tray::{self, Tray};
 use crate::view::Role;
 use crate::{config, log, picker};
 use menu::Menu;
+pub use video::VideoPin;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -22,15 +29,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WAKE: u32 = WM_APP + 1;
 const REOPEN: u32 = WM_APP + 3;
+const BROWSER: u32 = WM_APP + 4;
 const HOLD_TIMER: usize = 1;
 const FLASH_TIMER: usize = 2;
+const FLIGHT_TIMER: usize = 3;
+const RESCUE_TIMER: usize = 4;
 const DEBOUNCE: Duration = Duration::from_millis(250);
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Slot {
-    Pin,
-    Pick,
-}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
@@ -39,7 +43,11 @@ pub enum Command {
     Unpin,
     Select(isize),
     Pick,
-    Picked(Option<isize>),
+    Conceal,
+    Picked(Option<Choice>),
+    Browser,
+    Front,
+    Video(Event),
     ToggleMenu,
     Expand,
     Scroll(bool),
@@ -53,6 +61,8 @@ pub enum Command {
     Close(Role),
     Activated { window: isize, active: bool, within: bool },
     Hold,
+    Fly,
+    Rescue,
     EndFlash,
     Appearance,
     TaskbarRestarted,
@@ -64,7 +74,11 @@ struct App {
     instance: HINSTANCE,
     tray: Tray,
     outline: HWND,
-    pin: Option<Pin>,
+    browser: Browser,
+    pinned: Pinned,
+    turn: u32,
+    stranded: Option<Hidden>,
+    is_guarded: bool,
     message: Option<String>,
     menu: Option<Menu>,
     menu_closed: Instant,
@@ -109,6 +123,7 @@ pub fn run() {
         let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         surface::register(instance);
         picker::register(instance);
+        float::register(instance);
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
@@ -150,6 +165,7 @@ fn remember(window: HWND) {
 unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object == 0 {
         remember(window);
+        post(Command::Front);
     }
 }
 
@@ -164,8 +180,15 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 }
             });
         }
-        WM_HOTKEY => post(if wparam.0 == 1 { Command::Toggle } else { Command::Pick }),
+        WM_HOTKEY => match Slot::ALL.get(wparam.0) {
+            Some(Slot::Pin) => post(Command::Toggle),
+            Some(Slot::Pick) => post(Command::Pick),
+            Some(Slot::Hide) => post(Command::Conceal),
+            None => {}
+        },
         WM_TIMER if wparam.0 == HOLD_TIMER => post(Command::Hold),
+        WM_TIMER if wparam.0 == FLIGHT_TIMER => post(Command::Fly),
+        WM_TIMER if wparam.0 == RESCUE_TIMER => post(Command::Rescue),
         WM_TIMER if wparam.0 == FLASH_TIMER => post(Command::EndFlash),
         tray::CALLBACK => {
             if matches!(lparam.0 as u32 & 0xFFFF, NIN_SELECT | WM_CONTEXTMENU | NIN_KEYSELECT) {
@@ -173,11 +196,16 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             }
         }
         REOPEN => post(Command::Settings),
+        BROWSER => post(Command::Browser),
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
             post(Command::Appearance);
             return DefWindowProcW(window, message, wparam, lparam);
         }
-        WM_ENDSESSION if wparam.0 != 0 => post(Command::Quit),
+        WM_ENDSESSION if wparam.0 != 0 => {
+            post(Command::Quit);
+            SendMessageW(window, WAKE, None, None);
+        }
+        WM_CLOSE => post(Command::Quit),
         WM_DESTROY => PostQuitMessage(0),
         _ if message == RESTARTED.with(Cell::get) => post(Command::TaskbarRestarted),
         _ => return DefWindowProcW(window, message, wparam, lparam),
@@ -196,7 +224,11 @@ impl App {
             instance,
             tray: Tray::new(main),
             outline,
-            pin: None,
+            browser: Browser::start(main, BROWSER),
+            pinned: Pinned::Nothing,
+            turn: 0,
+            stranded: None,
+            is_guarded: false,
             message: None,
             menu: None,
             menu_closed: past,
@@ -210,13 +242,16 @@ impl App {
     }
 
     fn start(&mut self) {
+        if let Some(hidden) = Hidden::left_behind() {
+            self.give_back(hidden);
+        }
         self.tray.add(false, "FloatPeg");
         self.message = self.register_hotkeys();
         log::write(&format!("launched {} hotkeys={}", env!("CARGO_PKG_VERSION"), self.message.is_none()));
         if let Some(message) = &self.message {
             self.tray.notify(message);
         } else if config::take_first_run() {
-            self.tray.notify(&tr_with("tray.welcome", &config::pin_shortcut().label()));
+            self.tray.notify(&tr_with("tray.welcome", &config::shortcut(Slot::Pin).label()));
         }
     }
 
@@ -239,13 +274,26 @@ impl App {
                 self.select(window);
             }
             Command::Pick => self.pick(),
+            Command::Conceal => {
+                self.close_menu();
+                self.conceal();
+            }
             Command::Picked(choice) => {
                 let Some(shield) = self.shield.take() else { return };
                 picker::stop(shield);
-                if let Some(window) = choice {
-                    self.select(window);
+                match choice {
+                    Some(Choice::Video(video)) => self.follow(video),
+                    Some(Choice::Window(window)) => self.select(window),
+                    None => {}
                 }
+                self.scan_videos(false);
             }
+            Command::Browser => self.hear_browser(),
+            Command::Front => {
+                float::front_changed();
+                self.front_changed();
+            }
+            Command::Video(event) => self.video_event(event),
             Command::ToggleMenu => self.toggle_menu(),
             Command::Expand => self.expand(),
             Command::Scroll(down) => self.scroll(down),
@@ -266,7 +314,7 @@ impl App {
             Command::Record(key, modifiers) => self.record(key, modifiers),
             Command::ResetShortcuts => {
                 self.end_recording();
-                self.apply(Shortcut::PIN, Shortcut::PICK);
+                self.apply(Slot::ALL.map(Slot::standard));
             }
             Command::ToggleLogin => {
                 config::set_opens_at_login(!config::opens_at_login());
@@ -277,6 +325,7 @@ impl App {
                 self.close_dropdown();
                 config::set_language(language);
                 strings::use_language(language);
+                float::translate();
                 self.message = None;
                 self.warning = None;
                 self.update_tray();
@@ -288,11 +337,13 @@ impl App {
                 Role::Settings => self.close_settings(),
             },
             Command::Activated { window, active, within } => self.activated(HWND(window as *mut _), active, within),
-            Command::Hold => match &self.pin {
-                Some(pin) if pin.is_alive() => pin.hold(),
-                Some(_) => self.unpin(Some(tr("error.windowClosed"))),
-                None => {}
+            Command::Hold => match &self.pinned {
+                Pinned::Window(pin) if pin.is_alive() => pin.hold(),
+                Pinned::Window(_) => self.unpin(Some(tr("error.windowClosed"))),
+                _ => self.hold_video(),
             },
+            Command::Fly => self.fly(),
+            Command::Rescue => self.rescue(),
             Command::EndFlash => unsafe {
                 let _ = KillTimer(Some(self.main), FLASH_TIMER);
                 if self.shield.is_none() {
@@ -305,7 +356,7 @@ impl App {
             }
             Command::TaskbarRestarted => {
                 let tip = self.tip();
-                self.tray.add(self.pin.is_some(), &tip);
+                self.tray.add(self.pinned.target().is_some(), &tip);
             }
             Command::Quit => {
                 self.close_menu();
@@ -323,8 +374,8 @@ impl App {
 
     fn toggle(&mut self, target: Option<Target>) {
         self.message = None;
-        match (&self.pin, target) {
-            (Some(pin), Some(target)) if pin.target.window == target.window => self.unpin(None),
+        match (self.pinned.target(), target) {
+            (Some(pinned), Some(target)) if pinned.window == target.window => self.unpin(None),
             (Some(_), None) => self.unpin(None),
             (None, None) => self.fail(tr("error.noWindow")),
             (_, Some(target)) => self.pin(target),
@@ -345,31 +396,39 @@ impl App {
                 let _ = ShowWindowAsync(target.window, SW_RESTORE);
             }
         }
+        if !matches!(self.pinned, Pinned::Window(_)) {
+            self.release();
+        }
         match Pin::new(target, config::accent()) {
             Ok(pin) => {
-                if let Some(old) = self.pin.replace(pin) {
-                    old.release();
-                }
+                picker::surround(self.outline, target::bounds(pin.target.window), false);
+                self.release();
+                self.pinned = Pinned::Window(pin);
                 log::write("pin");
                 unsafe {
                     SetTimer(Some(self.main), HOLD_TIMER, 500, None);
                     SetTimer(Some(self.main), FLASH_TIMER, 600, None);
-                }
-                if let Some(pin) = &self.pin {
-                    picker::surround(self.outline, target::bounds(pin.target.window), false);
                 }
                 self.update_tray();
             }
             Err(error) => {
                 log::write(&format!("pin failed {error:?}"));
                 self.fail(tr(error.key()));
+                if self.pinned.target().is_none() {
+                    unsafe {
+                        let _ = KillTimer(Some(self.main), HOLD_TIMER);
+                    }
+                }
+                self.update_tray();
             }
         }
     }
 
     fn unpin(&mut self, message: Option<String>) {
-        let Some(pin) = self.pin.take() else { return };
-        pin.release();
+        if self.pinned.target().is_none() {
+            return self.release();
+        }
+        self.release();
         log::write(if message.is_some() { "unpin closed" } else { "unpin" });
         self.message = message;
         unsafe {
@@ -386,18 +445,43 @@ impl App {
     fn pick(&mut self) {
         self.close_menu();
         if let Some(shield) = self.shield.take() {
+            self.scan_videos(false);
             return picker::stop(shield);
         }
         self.shield = picker::start(self.outline, self.instance).ok();
+        self.scan_videos(self.shield.is_some());
+    }
+
+    fn conceal(&mut self) {
+        let Pinned::Window(pin) = &self.pinned else { return self.conceal_video() };
+        let window = pin.target.window;
+        unsafe {
+            let order = if IsIconic(window).as_bool() {
+                SW_SHOWNOACTIVATE
+            } else if GetForegroundWindow() == window {
+                SW_MINIMIZE
+            } else {
+                SW_SHOWMINNOACTIVE
+            };
+            let _ = ShowWindowAsync(window, order);
+        }
+    }
+
+    fn is_concealed(&self) -> bool {
+        match &self.pinned {
+            Pinned::Window(pin) => unsafe { IsIconic(pin.target.window) }.as_bool(),
+            Pinned::Video(pin) => pin.is_concealed,
+            Pinned::Nothing | Pinned::Awaiting(_) => false,
+        }
     }
 
     fn tip(&self) -> String {
-        if self.pin.is_some() { tr("tray.pinned") } else { "FloatPeg".into() }
+        if self.pinned.target().is_some() { tr("tray.pinned") } else { "FloatPeg".into() }
     }
 
     fn update_tray(&mut self) {
         let tip = self.tip();
-        self.tray.update(self.pin.is_some(), &tip);
+        self.tray.update(self.pinned.target().is_some(), &tip);
     }
 
     fn activated(&mut self, window: HWND, active: bool, within: bool) {

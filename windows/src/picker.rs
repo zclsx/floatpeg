@@ -1,22 +1,32 @@
 use crate::app::{self, Command};
-use crate::canvas::{Bitmap, Color, Rect};
+use crate::browser::Video;
+use crate::canvas::{Color, Rect};
 use crate::config;
+use crate::layer;
+use crate::shape::Area;
 use crate::surface::graphics;
 use crate::target::Target;
 use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_ESCAPE, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const SHIELD: PCWSTR = w!("FloatPeg.Shield");
 const OUTLINE: PCWSTR = w!("FloatPeg.Outline");
 const MARGIN: i32 = 4;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Choice {
+    Window(isize),
+    Video(Video),
+}
+
 struct State {
     targets: Vec<Target>,
-    hovered: Option<usize>,
+    hovered: Option<Choice>,
+    videos: Vec<Video>,
     outline: HWND,
 }
 
@@ -42,7 +52,7 @@ pub fn register(instance: HINSTANCE) {
 
 pub fn start(outline: HWND, instance: HINSTANCE) -> windows::core::Result<HWND> {
     let targets = Target::all();
-    STATE.with(|state| *state.borrow_mut() = Some(State { targets, hovered: None, outline }));
+    STATE.with(|state| *state.borrow_mut() = Some(State { targets, hovered: None, videos: Vec::new(), outline }));
     unsafe {
         let metric = |index| GetSystemMetrics(index);
         let window = CreateWindowExW(
@@ -110,7 +120,7 @@ pub fn surround(outline: HWND, area: RECT, filled: bool) {
         })
     });
     if let Ok(bitmap) = bitmap {
-        show(outline, &bitmap, POINT { x: area.left - MARGIN, y: area.top - MARGIN });
+        layer::show(outline, &bitmap, POINT { x: area.left - MARGIN, y: area.top - MARGIN }, 255);
     }
 }
 
@@ -120,40 +130,33 @@ pub fn hide(outline: HWND) {
     }
 }
 
-fn show(outline: HWND, bitmap: &Bitmap, origin: POINT) {
-    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-    let size = SIZE { cx: bitmap.width, cy: bitmap.height };
-    unsafe {
-        let _ = UpdateLayeredWindow(
-            outline,
-            None,
-            Some(&origin),
-            Some(&size),
-            Some(bitmap.context),
-            Some(&POINT::default()),
-            COLORREF(0),
-            Some(&blend),
-            ULW_ALPHA,
-        );
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        let _ = SetWindowPos(outline, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
-    }
-}
-
 fn highlight() {
     let mut cursor = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut cursor);
     }
+    let whole = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
     let change = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let state = state.as_mut()?;
-        let hovered = state.targets.iter().position(|target| contains(target.bounds, cursor));
-        if hovered == state.hovered {
-            return None;
-        }
+        let target = state.targets.iter().find(|target| contains(target.bounds, cursor));
+        let hovered = target.map(|target| {
+            let window = target.window.0 as isize;
+            let video = state.videos.iter().filter(|video| !whole && video.window == window && video.player.contains(cursor.x, cursor.y));
+            video.min_by_key(|video| video.video.size()).map_or(Choice::Window(window), |video| Choice::Video(*video))
+        });
+        let area = match hovered {
+            Some(Choice::Video(video)) => Some(rect(video.player)),
+            _ => target.map(|target| target.bounds),
+        };
+        let shown = |choice: Option<Choice>| match choice {
+            Some(Choice::Video(video)) => (video.window, Some(video.player)),
+            Some(Choice::Window(window)) => (window, None),
+            None => (0, None),
+        };
+        let same = shown(hovered) == shown(state.hovered);
         state.hovered = hovered;
-        Some((state.outline, hovered.map(|index| state.targets[index].bounds)))
+        (!same).then_some((state.outline, area))
     });
     match change {
         Some((outline, Some(area))) => surround(outline, area, true),
@@ -162,21 +165,29 @@ fn highlight() {
     }
 }
 
+pub fn offer(videos: Vec<Video>) {
+    let active = STATE.with(|state| state.borrow_mut().as_mut().map(|state| state.videos = videos).is_some());
+    if active {
+        highlight();
+    }
+}
+
+fn rect(area: Area) -> RECT {
+    RECT { left: area.x, top: area.y, right: area.x + area.w, bottom: area.y + area.h }
+}
+
 pub fn contains(area: RECT, point: POINT) -> bool {
     point.x >= area.left && point.x < area.right && point.y >= area.top && point.y < area.bottom
 }
 
-fn choice() -> Option<isize> {
-    STATE.with(|state| {
-        let state = state.borrow();
-        let state = state.as_ref()?;
-        Some(state.targets[state.hovered?].window.0 as isize)
-    })
+fn choice() -> Option<Choice> {
+    STATE.with(|state| state.borrow().as_ref()?.hovered)
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_MOUSEMOVE => highlight(),
+        WM_SYSKEYDOWN | WM_SYSKEYUP if wparam.0 == VK_MENU.0 as usize => highlight(),
         WM_LBUTTONUP => {
             highlight();
             app::post(Command::Picked(choice()));

@@ -167,6 +167,56 @@ impl Graphics {
         }
     }
 
+    pub fn rounded_gradient<const N: usize>(
+        &self,
+        rect: Rect,
+        radius: f32,
+        stroke: Option<f32>,
+        start: (f32, f32),
+        end: (f32, f32),
+        stops: [(f32, Color); N],
+    ) -> Result<()> {
+        let stops = stops.map(|(position, color)| Common::D2D1_GRADIENT_STOP { position, color: color.raw() });
+        let mut axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+        (axis.startPoint.X, axis.startPoint.Y) = start;
+        (axis.endPoint.X, axis.endPoint.Y) = end;
+        let shape = D2D1_ROUNDED_RECT { rect: rect.raw(), radiusX: radius, radiusY: radius };
+        unsafe {
+            let stops = self.target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let brush = self.target.CreateLinearGradientBrush(&axis, None, &stops)?;
+            match stroke {
+                Some(width) => self.target.DrawRoundedRectangle(&shape, &brush, width, None),
+                None => self.target.FillRoundedRectangle(&shape, &brush),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn path(&self, color: Color, stroke: Option<f32>, trace: impl FnOnce(&ID2D1GeometrySink)) -> Result<()> {
+        unsafe {
+            let factory = self.target.GetFactory()?;
+            let geometry = factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            trace(&sink);
+            sink.Close()?;
+            let brush = self.target.CreateSolidColorBrush(&color.raw(), None)?;
+            if let Some(width) = stroke {
+                let properties = D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    ..Default::default()
+                };
+                let style = factory.CreateStrokeStyle(&properties, None)?;
+                self.target.DrawGeometry(&geometry, &brush, width, &style);
+            } else {
+                self.target.FillGeometry(&geometry, &brush, None);
+            }
+        }
+        Ok(())
+    }
+
     pub fn text(&self, text: &str, rect: Rect, font: Font, align: Align, color: Color) {
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
