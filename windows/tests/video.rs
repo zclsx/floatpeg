@@ -260,6 +260,7 @@ fn a_browser_video_floats_and_comes_back() {
         exit(1);
     });
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    unsafe { SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, Some(std::ptr::without_provenance_mut(1)), Default::default()) }.unwrap();
     let (port, last) = serve();
     let read = || *last.lock().unwrap();
     let profile = std::env::temp_dir().join(format!("floatpeg-video-{port}"));
