@@ -2,17 +2,6 @@ import AppKit
 import ApplicationServices
 
 struct WebVideo {
-    enum Sight: Equatable {
-        case clear(CGRect), away, unknown(CGRect)
-
-        var frame: CGRect? {
-            switch self {
-            case .clear(let frame), .unknown(let frame): frame
-            case .away: nil
-            }
-        }
-    }
-
     enum Presence { case shown, elsewhere, lost, unsure }
 
     private static let names = ["video", "player"]
@@ -29,6 +18,15 @@ struct WebVideo {
 
     private final class Memory: @unchecked Sendable {
         var seen: (video: CGRect, page: CGRect, player: CGRect)?
+        private let lock = NSLock()
+        private var answers: [AXError] = []
+
+        func isNew(_ latest: AXError...) -> Bool {
+            lock.withLock {
+                defer { answers = latest }
+                return answers != latest
+            }
+        }
     }
 
     static func at(_ point: CGPoint, pid: pid_t) -> WebVideo? {
@@ -70,10 +68,13 @@ struct WebVideo {
         return WebVideo(app: app, element: video.element, container: container.element, page: page, frame: player(around: video.element, video.frame))
     }
 
-    var isLost: Bool {
+    var isLost: Bool { isLost(roleAnswer) }
+
+    private func isLost(_ answer: AXError) -> Bool { answer != .success && answer != .cannotComplete }
+
+    private var roleAnswer: AXError {
         var role: CFTypeRef?
-        let answer = AXUIElementCopyAttributeValue(page, kAXRoleAttribute as CFString, &role)
-        return answer != .success && answer != .cannotComplete
+        return AXUIElementCopyAttributeValue(page, kAXRoleAttribute as CFString, &role)
     }
 
     func sharesPage(with other: WebVideo) -> Bool { CFEqual(page, other.page) }
@@ -85,7 +86,9 @@ struct WebVideo {
         var window: CFTypeRef?
         let answer = AXUIElementCopyAttributeValue(page, kAXWindowAttribute as CFString, &window)
         if answer == .success, let window { return target.isSame(window as! AXUIElement) ? .shown : .elsewhere }
-        return answer == .cannotComplete ? .unsure : isLost ? .lost : .elsewhere
+        let role = answer == .cannotComplete ? answer : roleAnswer
+        if memory.isNew(answer, role) { Log.write("video page window=\(answer.rawValue) role=\(role.rawValue)") }
+        return role == .cannotComplete ? .unsure : isLost(role) ? .lost : .elsewhere
     }
 
     func frameInsidePage() -> CGRect? {
@@ -124,7 +127,7 @@ struct WebVideo {
         return player
     }
 
-    func look(in window: CGWindowID, of pid: pid_t) -> Sight {
+    func look(in window: CGWindowID, of pid: pid_t) -> Tracking.Sight {
         guard let frame = frameInsidePage() else { return .away }
         for y in [0.05, 0.95] {
             let points = [0.25, 0.75].map { CGPoint(x: frame.minX + frame.width * $0, y: frame.minY + frame.height * y) }

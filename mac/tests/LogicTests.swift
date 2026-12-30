@@ -31,7 +31,9 @@ struct LogicTests {
     static func main() {
         checkShapes()
         checkRecords()
+        checkTracking()
         failures += World.explore()
+        failures += BrowsingWorld.explore()
         print(failures == 0 ? "PASS all" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
@@ -169,6 +171,64 @@ struct LogicTests {
             let window = CGRect(x: dice.number(-6000...6000), y: dice.number(-3000...3000), width: dice.number(200...3000), height: dice.number(120...2000))
             let landing = Home(window).landing(on: screens)
             return screens.shows(CGRect(origin: landing, size: window.size)) ? nil : "\(window) lands at \(landing)"
+        }
+    }
+
+    static func checkTracking() {
+        check("the float shows exactly the video, and settles wherever the page and window end up") { dice in
+            let homes = [CGPoint(x: 80, y: 60), CGPoint(x: 400, y: 200), CGPoint(x: 2559, y: 1339)], size = CGSize(width: 1280, height: 860)
+            let spots = [CGRect(x: 16, y: 140, width: 873, height: 491), CGRect(x: 0, y: 120, width: 1280, height: 604)]
+            var place = 0, spot = 0, isAway = false, isReturning = false, isMoving = false, isCovered = false, now = 100.0, rebuilds = 0
+            var window: CGRect { CGRect(origin: homes[place], size: size) }
+            var frame: CGRect { spots[spot].offsetBy(dx: window.minX, dy: window.minY) }
+            var scene: Tracking.Scene { Tracking.Scene(window: window, isAway: isAway, isReturning: isReturning, isMoving: isMoving, now: now) }
+            var tracking = Tracking(video: frame, window: window, address: "a"), held: CGRect?, seen = frame, seenIn = window
+            func problem() -> String? {
+                let isHeld = !(tracking.isSteady && window == tracking.seenWindow)
+                guard case .show(let crop) = tracking.picture(in: scene, fits: true) else { return nil }
+                defer { held = crop }
+                if isHeld { return isAway && crop == held ? nil : "kept \(crop), last shown \(String(describing: held))" }
+                return crop == FloatShape.crop(of: seen, in: seenIn) && seenIn == window ? nil : "shows \(crop) for \(seen)"
+            }
+            for _ in 0..<40 {
+                now += Double(dice.number(0...8)) / 10
+                switch Int(dice.number(0...8)) {
+                case 0: spot = 1 - spot
+                case 1:
+                    isAway.toggle()
+                    place = isAway ? 2 : Int(dice.number(0...1))
+                    isCovered = false
+                    if isAway { tracking.parked() }
+                case 2 where !isAway:
+                    place = 1 - place
+                case 3 where !isAway: isCovered.toggle()
+                case 4: isReturning = !isAway && !isReturning
+                case 5: isMoving = isAway && !isMoving
+                case 6:
+                    guard tracking.ask() else { return "cannot ask" }
+                    let isNew = tracking.lostSince == nil && !isReturning, effects = tracking.receive(.lost(address: "a"), in: scene)
+                    rebuilds = isNew ? 1 : 0
+                    if effects.filter({ $0 == .rebuildPages }).count != rebuilds { return "rebuilds \(effects) new \(isNew)" }
+                default:
+                    guard tracking.ask() else { return "cannot ask" }
+                    let before = (tracking.sight, tracking.crop), settled = dice.number(0...4) > 0
+                    _ = tracking.receive(.seen(isCovered ? .unknown(frame) : .clear(frame), window: settled ? window : nil, address: "a"), in: scene)
+                    if isReturning || isMoving || !settled {
+                        if tracking.sight != before.0 || tracking.crop != before.1 { return "a passing answer changed the picture" }
+                    } else { (seen, seenIn) = (frame, window) }
+                }
+                if !isAway { isMoving = false }
+                if isAway { isReturning = false }
+                if let problem = problem() { return problem }
+            }
+            (isReturning, isMoving, isCovered) = (false, false, false)
+            for _ in 0..<3 {
+                guard tracking.ask() else { return "cannot ask" }
+                _ = tracking.receive(.seen(.clear(frame), window: window, address: "a"), in: scene)
+            }
+            let expected = FloatShape.crop(of: frame, in: window).map { Tracking.Picture.show($0) }
+            let picture = tracking.picture(in: scene, fits: true)
+            return picture == expected ? nil : "settles on \(picture), expected \(String(describing: expected))"
         }
     }
 }

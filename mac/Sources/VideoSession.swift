@@ -3,18 +3,11 @@ import AppKit
 @MainActor
 final class VideoSession: Session {
     let target: TargetWindow
-    private var video: WebVideo
-    private let watcher = DispatchQueue(label: "floatpeg.video", qos: .userInitiated)
-    private var looking = false
-    private var sight: WebVideo.Sight
+    private let reader: PageReader
+    private var tracking: Tracking
     private var missingSince: Date?
-    private var lostSince: TimeInterval?
-    private var page: TargetWindow.Page
-    private let checker = DispatchQueue(label: "floatpeg.page", qos: .userInteractive)
     private var checking = false
     private var unchecked: WindowCapture.Picture?
-    private var hasLeft = false
-    private var trustedFrom = 0.0
     private var flight: FlightPanel?
     private var isFlying = false
     private var slides = false
@@ -26,10 +19,8 @@ final class VideoSession: Session {
     private var observer: NSObjectProtocol?
     private let keys = KeyRelay()
     private var bounds = CGRect.zero
-    private var seenBounds: CGRect
-    private var steady = true
     private var captured = CGSize.zero
-    private(set) var crop: CGRect?
+    var crop: CGRect? { tracking.crop }
     private var picture: WindowCapture.Picture?
     var surface: IOSurface? { picture?.surface }
     private(set) var visible = false
@@ -49,19 +40,14 @@ final class VideoSession: Session {
     private static let restingInterval: TimeInterval = 0.45
     private static let handoverLimit: TimeInterval = 0.4
     private static let handoverRest: TimeInterval = 0.03
-    private static let rebuilding: TimeInterval = 5
     private static let moving: TimeInterval = 0.6
     private static let guardLimit: TimeInterval = 1.5
     private static let flightLead: TimeInterval = 0.035
     private static let departureLimit: TimeInterval = 0.25
-    private static let repaint: TimeInterval = 0.3
     private static let unseenRecheck: TimeInterval = 0.25
     private var unseenUntil = 0.0
     private var movingUntil = 0.0
-    private var keepsCrop = false
     private var hover: CGPoint?
-    private var lastFrame: CGRect
-    private var lastOrigin: CGPoint
     private var ended = false
     private var hiding: Hiding
     private var lastTick = ProcessInfo.processInfo.systemUptime
@@ -74,8 +60,8 @@ final class VideoSession: Session {
     private var restarts = CaptureRestarts()
 
     #if TESTING
-    var probe: String { video.probe }
-    var isCurtained: Bool { sight == .away }
+    var probe: String { reader.video.probe }
+    var isCurtained: Bool { tracking.sight == .away }
     var received = 0, accepted = 0, lag = 0.0
     var isAirborne: Bool { isFlying }
     #endif
@@ -83,12 +69,8 @@ final class VideoSession: Session {
     init?(target: TargetWindow, video: WebVideo, onEnd: @escaping (String?) -> Void) {
         guard let bounds = target.bounds else { return nil }
         self.target = target
-        self.video = video
-        page = target.page
-        sight = .clear(video.frame)
-        lastFrame = video.frame
-        lastOrigin = bounds.origin
-        seenBounds = bounds
+        reader = PageReader(video: video, target: target)
+        tracking = Tracking(video: video.frame, window: bounds, address: target.address)
         self.onEnd = onEnd
         self.bounds = bounds
         captured = bounds.size
@@ -149,7 +131,7 @@ final class VideoSession: Session {
         #if TESTING
         (received, lag) = (received + 1, ProcessInfo.processInfo.systemUptime - picture.time)
         #endif
-        guard !ended, picture.time >= trustedFrom, !isPausedPicture(picture.surface) else { return }
+        guard !ended, picture.time >= tracking.trustedFrom, !isPausedPicture(picture.surface) else { return }
         unchecked = picture
         checkPage()
     }
@@ -157,53 +139,30 @@ final class VideoSession: Session {
     private func checkPage() {
         guard !checking, let picture = unchecked else { return }
         (checking, unchecked) = (true, nil)
-        let video = video, target = target, page = page
-        checker.async { [weak self] in
-            var presence = video.presence(in: target)
-            #if TESTING
-            if UserDefaults.standard.bool(forKey: "test-unguarded") { presence = .shown }
-            #endif
-            let current = presence == .lost ? target.page : page
-            let isShown = presence == .shown || (presence == .lost && current.isSame(as: page))
-            let isGone = presence == .elsewhere || current.isOther(than: page)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.checking = false
-                self.judge(picture, isShown: isShown, isGone: isGone)
-                self.checkPage()
-            }
+        let check = tracking.check()
+        reader.check { [weak self] standing in
+            guard let self else { return }
+            checking = false
+            judge(picture, check, standing)
+            checkPage()
         }
     }
 
-    private func judge(_ picture: WindowCapture.Picture, isShown: Bool, isGone: Bool) {
-        if isGone {
-            hasLeft = true
-            return leavePage()
+    private func judge(_ picture: WindowCapture.Picture, _ check: Tracking.Check, _ standing: Tracking.Standing) {
+        guard !ended else { return }
+        switch tracking.judge(check, standing, at: ProcessInfo.processInfo.systemUptime) {
+        case .accept: accept(picture)
+        case .refuse: draw()
+        case .retake: unchecked = nil
         }
-        if isShown, !hasLeft { return accept(picture) }
-        hasLeft = !isShown
-        unchecked = nil
-        trustedFrom = ProcessInfo.processInfo.systemUptime + Self.repaint
     }
 
     private func accept(_ picture: WindowCapture.Picture) {
-        guard !ended else { return }
         #if TESTING
         accepted += 1
         #endif
         self.picture = picture
         if !isConcealed { draw() }
-    }
-
-    private var isPageShown: Bool {
-        #if TESTING
-        if UserDefaults.standard.bool(forKey: "test-unguarded") { return true }
-        #endif
-        return switch video.presence(in: target) {
-        case .shown: true
-        case .elsewhere, .unsure: false
-        case .lost: target.page.isSame(as: page)
-        }
     }
 
     private func isPausedPicture(_ surface: IOSurface) -> Bool {
@@ -217,7 +176,7 @@ final class VideoSession: Session {
 
     private func beat() {
         let now = ProcessInfo.processInfo.systemUptime
-        let resting = hiding.isAway && steady && now - lastInput > Self.settling
+        let resting = hiding.isAway && tracking.isSteady && now - lastInput > Self.settling
         if resting, now - lastTick < Self.restingInterval { return }
         refresh()
     }
@@ -244,7 +203,6 @@ final class VideoSession: Session {
         }
         if current != bounds {
             bounds = current
-            steady = false
             if current.size != captured {
                 captured = current.size
                 panel.clear()
@@ -255,7 +213,7 @@ final class VideoSession: Session {
         showIfReady()
     }
 
-    private func showIfReady() { setVisible(hiding.floating && sight != .away && !panel.isBlank) }
+    private func showIfReady() { setVisible(hiding.floating && tracking.sight != .away && !panel.isBlank) }
 
     private var isReturning: Bool { if case .returning = hiding.place { true } else { false } }
 
@@ -271,7 +229,7 @@ final class VideoSession: Session {
     }
 
     private func hideWindow() {
-        guard !ended, hiding.floating, !hiding.isAway, let frame = sight.frame, !isFlying else { return }
+        guard !ended, hiding.floating, !hiding.isAway, let frame = tracking.sight.frame, !isFlying else { return }
         var plan = hiding
         let isLeaving = !plan.hide(bounds, isFull: target.isFullScreen, known: HiddenWindow.home(of: target.id), on: .current).isEmpty
         if !panel.adjusted { panel.setFrame(ScreenSpace.flip(frame), display: true) }
@@ -330,7 +288,7 @@ final class VideoSession: Session {
     }
 
     private func putAway() {
-        guard !ended, hiding.floating, !hiding.isAway, sight.frame != nil else { return }
+        guard !ended, hiding.floating, !hiding.isAway, tracking.sight.frame != nil else { return }
         let orders = hiding.hide(bounds, isFull: target.isFullScreen, known: HiddenWindow.home(of: target.id), on: .current)
         guard hiding.isAway else { return }
         primed = false
@@ -338,11 +296,8 @@ final class VideoSession: Session {
         carry(orders)
         guard !orders.isEmpty else { return }
         movingUntil = ProcessInfo.processInfo.systemUptime + Self.moving
-        keepsCrop = true
-        watcher.async { [target] in
-            guard target.isInUse, let next = WindowInfo.visible().first(where: { $0.id != target.id }) else { return }
-            TargetWindow.find(next)?.bringToFront()
-        }
+        tracking.parked()
+        reader.handFocusToNext()
     }
 
     private func waitForWindow() {
@@ -352,93 +307,47 @@ final class VideoSession: Session {
         if Date().timeIntervalSince(since) > Self.patience { end(L("error.windowClosed")) }
     }
 
-    private func leavePage() {
-        guard !ended, sight != .away else { return }
-        steady = true
-        keepsCrop = false
-        sight = .away
-        draw()
-        if !hiding.isAway { setVisible(false) }
+    private var scene: Tracking.Scene {
+        Tracking.Scene(window: bounds, isAway: hiding.isAway, isReturning: isReturning, isMoving: isMoving, now: ProcessInfo.processInfo.systemUptime)
     }
 
     private func look() {
-        guard !looking else { return }
-        looking = true
-        let video = video, target = target, bounds = bounds, last = lastFrame, lastWindow = lastOrigin, away = hiding.isAway, page = page
-        watcher.async { [weak self] in
-            var found = video
-            if video.isLost {
-                let current = target.page
-                let place = last.offsetBy(dx: bounds.minX - lastWindow.x, dy: bounds.minY - lastWindow.y)
-                guard current.isSame(as: page), let again = target.webVideo(near: place), target.page.isSame(as: page) else {
-                    return DispatchQueue.main.async { self?.lost(current) }
-                }
-                found = again
-            }
-            var sight = away ? found.frameInsidePage().map { .clear($0) } ?? .away : found.look(in: target.id, of: target.pid)
-            if !away, sight == .away, ScreenSpace.topWindow(of: target.pid, at: CGPoint(x: last.midX, y: last.midY)) == target.id,
-               let other = WebVideo.at(CGPoint(x: last.midX, y: last.midY), pid: target.pid), other.sharesPage(with: found) {
-                found = other
-                sight = other.look(in: target.id, of: target.pid)
-            }
-            var current = page
-            switch found.presence(in: target) {
-            case .shown:
-                let latest = target.page
-                guard found.presence(in: target) == .shown else { return DispatchQueue.main.async { self?.looking = false } }
-                if latest.address != nil { current = latest }
-            case .elsewhere: (found, sight) = (video, .away)
-            case .unsure: return DispatchQueue.main.async { self?.looking = false }
-            case .lost: return DispatchQueue.main.async { self?.lost(page) }
-            }
-            let settled = target.bounds == bounds
-            DispatchQueue.main.async { self?.update(found, sight, current, seenIn: settled ? bounds : nil) }
-        }
+        guard tracking.ask() else { return }
+        let query = PageReader.Query(window: bounds, last: tracking.lastFrame, expected: tracking.expected(in: bounds),
+                                     address: tracking.address, isAway: hiding.isAway)
+        reader.look(query) { [weak self] in self?.hear($0) }
     }
 
-    private func lost(_ latest: TargetWindow.Page) {
-        looking = false
-        guard !ended, !isReturning else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if lostSince == nil { target.describePages(true) }
-        let since = lostSince ?? now
-        lostSince = since
-        if latest.isOther(than: page) || now - since > Self.rebuilding { leavePage() }
-    }
-
-    private func update(_ video: WebVideo, _ latest: WebVideo.Sight, _ page: TargetWindow.Page, seenIn window: CGRect?) {
-        looking = false
-        if let since = lostSince { Log.write("video found again after \(Int((ProcessInfo.processInfo.systemUptime - since) * 1000))ms") }
-        lostSince = nil
-        guard !ended, !isReturning else { return }
-        guard let window, !isMoving else { return steady = false }
-        let previous = sight
-        steady = latest == .away || (latest.frame == previous.frame && window == seenBounds)
-        if !hiding.isAway, !steady, let old = previous.frame, offset(latest.frame, window) != offset(old, seenBounds) {
-            panel.clear()
-            setVisible(false)
+    private func hear(_ reading: PageReader.Reading) {
+        guard !ended else { return }
+        let lostSince = tracking.lostSince, scene = scene
+        for effect in tracking.receive(reading.answer, in: scene) {
+            switch effect {
+            case .adopt: reader.adopt(reading)
+            case .blank:
+                panel.clear()
+                setVisible(false)
+            case .rebuildPages: target.describePages(true)
+            case .retake: capture.wake()
+            }
         }
-        if steady { keepsCrop = false }
-        seenBounds = window
-        self.video = video
-        self.page = page
-        if case .unknown(let frame) = latest, sight == .away, frame == lastFrame { return }
-        sight = latest
-        if !hiding.isAway, case .clear(let frame) = latest { (lastFrame, lastOrigin) = (frame, window.origin) }
+        if let lostSince, tracking.lostSince == nil { Log.write("video found again after \(Int((scene.now - lostSince) * 1000))ms") }
         draw()
     }
 
-    private func offset(_ frame: CGRect?, _ window: CGRect) -> CGRect? { frame?.offsetBy(dx: -window.minX, dy: -window.minY) }
-
     private func draw() {
-        if sight == .away {
-            crop = nil
+        switch tracking.picture(in: scene, fits: surface.map(matches) ?? false) {
+        case .curtain:
             panel.clear()
-            return land()
+            land()
+            if !hiding.isAway { setVisible(false) }
+        case .hold: break
+        case .show(let area): show(area)
         }
-        guard let surface, matches(surface),
-              let area = steady && bounds == seenBounds ? currentCrop() : hiding.isAway && keepsCrop ? crop : nil else { return }
-        crop = area
+    }
+
+    private func show(_ area: CGRect) {
+        guard let surface else { return }
         panel.show(surface, crop: area)
         if isSliding { flight?.show(surface, crop: area) }
         hideWindow()
@@ -449,8 +358,6 @@ final class VideoSession: Session {
     private func matches(_ surface: IOSurface) -> Bool {
         abs(CGFloat(surface.width) / CGFloat(surface.height) - bounds.width / bounds.height) < 0.01
     }
-
-    private func currentCrop() -> CGRect? { sight.frame.flatMap { FloatShape.crop(of: $0, in: bounds) } }
 
     private func setVisible(_ on: Bool) {
         let on = on && !isConcealed
@@ -516,7 +423,7 @@ extension VideoSession: VideoPanelDelegate {
     func videoMouse(_ type: CGEventType, at place: CGPoint) {
         guard hiding.isAway, let point = point(at: place) else { return }
         hover = type == .leftMouseDragged && isFlying ? place : nil
-        guard hover == nil, isPageShown else { return }
+        guard hover == nil, tracking.allowsInput(reader.standing) else { return }
         if type != .leftMouseDragged { lastInput = ProcessInfo.processInfo.systemUptime }
         capture.wake()
         prime()
@@ -530,14 +437,14 @@ extension VideoSession: VideoPanelDelegate {
     }
 
     func videoKey(_ event: NSEvent) {
-        guard hiding.isAway, sight != .away, isPageShown, let event = event.cgEvent?.copy() else { return }
+        guard hiding.isAway, crop != nil, tracking.allowsInput(reader.standing), let event = event.cgEvent?.copy() else { return }
         lastInput = ProcessInfo.processInfo.systemUptime
         capture.wake()
         target.send(event)
     }
 
     private func point(at place: CGPoint) -> CGPoint? {
-        guard sight != .away, let crop else { return nil }
+        guard let crop else { return nil }
         return FloatShape.point(at: place, in: crop, of: bounds.size)
     }
 

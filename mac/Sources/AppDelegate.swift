@@ -128,8 +128,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.message = message
             self?.updateIcon()
         }
-        let session: any Session = video.flatMap { VideoSession(target: target, video: $0, onEnd: onEnd) }
-            ?? PinSession(target: target, onEnd: onEnd)
+        let session: (any Session)? = if let video {
+            VideoSession(target: target, video: video, onEnd: onEnd)
+        } else {
+            PinSession(target: target, onEnd: onEnd)
+        }
+        guard let session else {
+            updateIcon()
+            return fail(L("error.cannotPin"))
+        }
         self.session = session
         session.start()
         updateIcon()

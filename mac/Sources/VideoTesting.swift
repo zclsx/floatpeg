@@ -526,7 +526,7 @@ extension AppDelegate {
             guard let tab = search(AXUIElementCreateApplication(pid), 0) else { return false }
             return AXUIElementPerformAction(tab, kAXPressAction as CFString) == .success
         }
-        let defaults = UserDefaults.standard, page = defaults.string(forKey: "test-page") ?? "count.html"
+        let defaults = UserDefaults.standard, page = defaults.string(forKey: "test-page") ?? "count.html", flicks = defaults.bool(forKey: "test-flick")
         let first = (await ask("list") as? [[String: Any]])?.first { ($0["type"] as? String) == "page" }?["id"] as? String ?? ""
         _ = await ask("new?http://127.0.0.1:8792/\(page)", "PUT")
         await wait(1)
@@ -550,7 +550,7 @@ extension AppDelegate {
             await wait(delay)
             let frame = ScreenSpace.flip(video.panel.frame)
             let point = CGPoint(x: frame.midX, y: frame.minY + frame.height * (round % 2 == 0 ? 0.5 : 0.93))
-            let clicks = delay > 0.3
+            let clicks = !flicks && delay > 0.3
             if clicks { mouse(.mouseMoved, point) }
             await wait(0.02)
             let began = ProcessInfo.processInfo.systemUptime
@@ -563,7 +563,7 @@ extension AppDelegate {
                 exposed += 1
                 times.append(Int((ProcessInfo.processInfo.systemUptime - began) * 1000))
             }
-            for step in 0..<200 {
+            for step in 0..<(flicks ? 0 : 200) {
                 if step == 6, clicks { mouse(.leftMouseUp, point) }
                 look()
                 if gone < 0, video.isCurtained { gone = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
@@ -648,7 +648,7 @@ extension AppDelegate {
         let start = ProcessInfo.processInfo.systemUptime
         var exposed = 0, gone = -1
         let isNext = UserDefaults.standard.bool(forKey: "test-next"), home = ScreenSpace.mouse
-        Log.write("vt tabs page \(video.target.page)")
+        Log.write("vt tabs page \(video.target.address ?? "")")
         while ProcessInfo.processInfo.systemUptime - start < 12 {
             if !video.isCurtained, let surface = video.surface, let crop = video.crop, surface.isBlue(at: CGPoint(x: crop.midX, y: crop.midY)) { exposed += 1 }
             if gone < 0, video.isCurtained { gone = Int((ProcessInfo.processInfo.systemUptime - start) * 1000) }
@@ -667,7 +667,7 @@ extension AppDelegate {
         let list = (try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:9333/json/list")!)).map { String(decoding: $0.0, as: UTF8.self) } ?? "hit?"
         let isHit = list.contains("hit"), isLive = !video.isCurtained && !video.panel.isBlank && video.visible
         let passed = isNext ? isLive && gone < 0 && list.contains("ep=2") : exposed == 0 && gone >= 0 && !isHit
-        Log.write("vt tabs navigate \(passed ? "PASS" : "FAIL") next=\(isNext) exposed=\(exposed) gone=\(gone)ms hit=\(isHit) live=\(isLive) now=\(video.target.page)")
+        Log.write("vt tabs navigate \(passed ? "PASS" : "FAIL") next=\(isNext) exposed=\(exposed) gone=\(gone)ms hit=\(isHit) live=\(isLive) now=\(video.target.address ?? "")")
         session?.end(nil)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         Log.write("vt done navigate")

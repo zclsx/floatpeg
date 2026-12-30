@@ -74,16 +74,7 @@ struct TargetWindow {
         AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
     }
 
-    struct Page: Equatable {
-        let title: String?
-        let address: String?
-
-        func isSame(as other: Page) -> Bool { address != nil && address == other.address }
-
-        func isOther(than page: Page) -> Bool { address != nil && address != page.address }
-    }
-
-    var page: Page { Page(title: Self.string(element, kAXTitleAttribute), address: Self.string(element, kAXDocumentAttribute)) }
+    var address: String? { Self.string(element, kAXDocumentAttribute) }
 
     func isSame(_ window: AXUIElement) -> Bool { CFEqual(window, element) }
 
