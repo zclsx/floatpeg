@@ -4,17 +4,17 @@
 
 <h1 align="center">FloatPeg</h1>
 
-<p align="center">Keep a window or just a video on top while you work on your Mac.</p>
+<p align="center">Keep a window or just a video on top while you work.</p>
 
 <p align="center"><b>English</b> · <a href="README.zh-Hant.md" lang="zh-Hant">繁體中文</a> · <a href="README.zh-Hans.md" lang="zh-Hans">简体中文</a></p>
 
-<p align="center"><a href="https://github.com/zclsx/floatpeg/releases"><b>Download for Mac</b></a> · Apple silicon · macOS 14+ · <a href="LICENSE">MIT License</a></p>
+<p align="center"><a href="https://github.com/zclsx/floatpeg/releases"><b>Download</b></a> · Mac with Apple silicon, macOS 14+ · Windows 11 (test) · <a href="LICENSE">MIT License</a></p>
 
 Press `⌃⌥T` to [pin a terminal](#pin-a-window) and watch a build while you edit code. Or press `⌃⌥P` to [float a YouTube tutorial](#float-just-the-video) over a full-screen app.
 
 ## Install on Mac
 
-We’ve tested the **Mac preview** on macOS 26, but haven’t tested it on macOS 14 or 15 yet. The [Windows version](windows/) is still in testing.
+We’ve tested the **Mac preview** on macOS 26, but haven’t tested it on macOS 14 or 15 yet. For Windows, see [below](#install-on-windows).
 
 1. Open [Releases](https://github.com/zclsx/floatpeg/releases) and download the file ending in `-macos-arm64.zip` under **Assets**.
 2. Unzip it, move **FloatPeg** to **Applications**, then open it.
@@ -28,6 +28,16 @@ Look for the pin in the menu bar. FloatPeg has no Dock icon. On first launch, fo
 | Screen & System Audio Recording | Show a live view of the window. FloatPeg does not record audio. |
 
 If macOS asks you to confirm screen access again, choose **Allow** to continue. This prompt can recur when an app captures a window without the system picker. Until you respond, clicks on a pinned window may not work. If a permission still appears to be missing, restart FloatPeg.
+
+## Install on Windows
+
+The **Windows version is a test build** for 64-bit Intel or AMD PCs. It passes automated tests with Chrome, but floating a video has not been tried on YouTube or Bilibili yet.
+
+1. Open [Releases](https://github.com/zclsx/floatpeg/releases) and download the file ending in `-windows-x64.zip` under **Assets**.
+2. Unzip it and open `FloatPeg.exe`. There is nothing to install.
+3. The app is not signed. If SmartScreen warns you, choose **More info → Run anyway** only if you trust the app and downloaded it from this repository.
+
+Look for the pin in the notification area. The steps below also apply to Windows with `Ctrl+Alt` in place of `⌃⌥`. Hold `Alt` while picking to choose the whole window. On Windows, FloatPeg makes the browser transparent instead of moving it, and brings it back by itself if FloatPeg crashes.
 
 ## Pin a window
 
@@ -102,7 +112,7 @@ Pull requests and [bug reports](https://github.com/zclsx/floatpeg/issues) are we
 
 ## Roadmap
 
-A signed and notarized Mac download and a Windows release are planned. Multiple pins, opacity controls and click-through are under consideration.
+A signed and notarized Mac download and a stable Windows release are planned. Multiple pins, opacity controls and click-through are under consideration.
 
 ## License
 

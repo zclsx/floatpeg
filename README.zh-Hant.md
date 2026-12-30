@@ -4,17 +4,17 @@
 
 <h1 align="center">FloatPeg</h1>
 
-<p align="center">在 Mac 上置頂整個視窗，或只讓影片浮在最上層。</p>
+<p align="center">置頂整個視窗，或只讓影片浮在最上層。</p>
 
 <p align="center"><a href="README.md" lang="en">English</a> · <b>繁體中文</b> · <a href="README.zh-Hans.md" lang="zh-Hans">简体中文</a></p>
 
-<p align="center"><a href="https://github.com/zclsx/floatpeg/releases"><b>下載 Mac 版</b></a> · Apple 晶片 · macOS 14 以上 · <a href="LICENSE">MIT 授權</a></p>
+<p align="center"><a href="https://github.com/zclsx/floatpeg/releases"><b>下載</b></a> · Apple 晶片 Mac，macOS 14 以上 · Windows 11（測試版） · <a href="LICENSE">MIT 授權</a></p>
 
 按 `⌃⌥T` [置頂終端機視窗](#置頂視窗)，寫程式時也能看到編譯進度。或按 `⌃⌥P` [只置頂 YouTube 教學影片](#只置頂影片)，在全螢幕 App 裡跟著操作。
 
 ## 在 Mac 上安裝
 
-目前提供的是 **Mac 預覽版**，已在 macOS 26 上測試，macOS 14 和 15 尚未測試。[Windows 版](windows/)仍在測試中。
+目前提供的是 **Mac 預覽版**，已在 macOS 26 上測試，macOS 14 和 15 尚未測試。Windows 版請看[下方說明](#在-windows-上安裝)。
 
 1. 前往 [Releases](https://github.com/zclsx/floatpeg/releases)，在「Assets」下方下載檔名以 `-macos-arm64.zip` 結尾的檔案。
 2. 解壓縮後，將 FloatPeg 移到「應用程式」資料夾，再打開它。
@@ -28,6 +28,16 @@
 | 螢幕與系統錄音 | 即時顯示視窗畫面。FloatPeg 不會錄音。 |
 
 如果 macOS 再次詢問是否允許存取螢幕，請按「允許」以繼續。App 未透過系統的視窗選擇器擷取畫面時，macOS 可能會定期詢問。回應前，點擊置頂視窗可能沒有反應。若已允許但仍顯示未授權，請重新啟動 FloatPeg。
+
+## 在 Windows 上安裝
+
+目前提供的是 **Windows 測試版**，適用於 64 位元 Intel 或 AMD 電腦。已用 Chrome 通過自動測試，但還沒有在 YouTube 和 Bilibili 上試過「只置頂影片」。
+
+1. 前往 [Releases](https://github.com/zclsx/floatpeg/releases)，在「Assets」下方下載檔名以 `-windows-x64.zip` 結尾的檔案。
+2. 解壓縮後直接打開 `FloatPeg.exe`，不需要安裝。
+3. 程式尚未簽章。如果出現 SmartScreen 警告，請先確認檔案來自本專案且你信任這個程式，再按「其他資訊 → 仍要執行」。
+
+打開後，請找右下角通知區的圖釘。下面的操作在 Windows 上也適用，把 `⌃⌥` 換成 `Ctrl+Alt` 即可。點選時按住 `Alt` 可改選整個視窗。在 Windows 上，FloatPeg 會讓瀏覽器變透明，而不是移到畫面外。如果 FloatPeg 當機，瀏覽器會自動恢復。
 
 ## 置頂視窗
 
@@ -102,7 +112,7 @@ open mac/build/FloatPeg.app
 
 ## 後續計畫
 
-我們計畫為 Mac 版簽章並申請 Apple 公證，也會推出 Windows 版。多視窗置頂、透明度調整和滑鼠穿透仍在評估中。
+我們計畫為 Mac 版簽章並申請 Apple 公證，也會推出 Windows 正式版。多視窗置頂、透明度調整和滑鼠穿透仍在評估中。
 
 ## 授權條款
 
