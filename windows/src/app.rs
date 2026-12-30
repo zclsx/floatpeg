@@ -1,6 +1,11 @@
 mod menu;
 mod settings;
+mod video;
 
+use crate::browser::Browser;
+use crate::float::{self, Event};
+use crate::hidden::Hidden;
+use crate::picker::Choice;
 use crate::shortcut::Shortcut;
 use crate::strings::{self, tr, tr_with, Language};
 use crate::surface;
@@ -9,6 +14,7 @@ use crate::tray::{self, Tray};
 use crate::view::Role;
 use crate::{config, log, picker};
 use menu::Menu;
+use video::VideoPin;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -22,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WAKE: u32 = WM_APP + 1;
 const REOPEN: u32 = WM_APP + 3;
+const BROWSER: u32 = WM_APP + 4;
 const HOLD_TIMER: usize = 1;
 const FLASH_TIMER: usize = 2;
 const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -39,7 +46,10 @@ pub enum Command {
     Unpin,
     Select(isize),
     Pick,
-    Picked(Option<isize>),
+    Picked(Option<Choice>),
+    Browser,
+    Front,
+    Video(Event),
     ToggleMenu,
     Expand,
     Scroll(bool),
@@ -65,6 +75,9 @@ struct App {
     tray: Tray,
     outline: HWND,
     pin: Option<Pin>,
+    browser: Browser,
+    awaited: Option<Target>,
+    video: Option<VideoPin>,
     message: Option<String>,
     menu: Option<Menu>,
     menu_closed: Instant,
@@ -109,6 +122,8 @@ pub fn run() {
         let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         surface::register(instance);
         picker::register(instance);
+        float::register(instance);
+        Hidden::recover();
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
@@ -150,6 +165,7 @@ fn remember(window: HWND) {
 unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object == 0 {
         remember(window);
+        post(Command::Front);
     }
 }
 
@@ -173,6 +189,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             }
         }
         REOPEN => post(Command::Settings),
+        BROWSER => post(Command::Browser),
         WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
             post(Command::Appearance);
             return DefWindowProcW(window, message, wparam, lparam);
@@ -197,6 +214,9 @@ impl App {
             tray: Tray::new(main),
             outline,
             pin: None,
+            browser: Browser::start(main, BROWSER),
+            awaited: None,
+            video: None,
             message: None,
             menu: None,
             menu_closed: past,
@@ -242,10 +262,16 @@ impl App {
             Command::Picked(choice) => {
                 let Some(shield) = self.shield.take() else { return };
                 picker::stop(shield);
-                if let Some(window) = choice {
-                    self.select(window);
+                match choice {
+                    Some(Choice::Video(video)) => self.follow(video),
+                    Some(Choice::Window(window)) => self.select(window),
+                    None => {}
                 }
+                self.scan_videos(false);
             }
+            Command::Browser => self.hear_browser(),
+            Command::Front => self.front_changed(),
+            Command::Video(event) => self.video_event(event),
             Command::ToggleMenu => self.toggle_menu(),
             Command::Expand => self.expand(),
             Command::Scroll(down) => self.scroll(down),
@@ -291,7 +317,7 @@ impl App {
             Command::Hold => match &self.pin {
                 Some(pin) if pin.is_alive() => pin.hold(),
                 Some(_) => self.unpin(Some(tr("error.windowClosed"))),
-                None => {}
+                None => self.hold_video(),
             },
             Command::EndFlash => unsafe {
                 let _ = KillTimer(Some(self.main), FLASH_TIMER);
@@ -305,7 +331,7 @@ impl App {
             }
             Command::TaskbarRestarted => {
                 let tip = self.tip();
-                self.tray.add(self.pin.is_some(), &tip);
+                self.tray.add(self.pinned().is_some(), &tip);
             }
             Command::Quit => {
                 self.close_menu();
@@ -323,8 +349,8 @@ impl App {
 
     fn toggle(&mut self, target: Option<Target>) {
         self.message = None;
-        match (&self.pin, target) {
-            (Some(pin), Some(target)) if pin.target.window == target.window => self.unpin(None),
+        match (self.pinned(), target) {
+            (Some(pinned), Some(target)) if pinned.window == target.window => self.unpin(None),
             (Some(_), None) => self.unpin(None),
             (None, None) => self.fail(tr("error.noWindow")),
             (_, Some(target)) => self.pin(target),
@@ -345,6 +371,7 @@ impl App {
                 let _ = ShowWindowAsync(target.window, SW_RESTORE);
             }
         }
+        self.close_video();
         match Pin::new(target, config::accent()) {
             Ok(pin) => {
                 if let Some(old) = self.pin.replace(pin) {
@@ -368,8 +395,13 @@ impl App {
     }
 
     fn unpin(&mut self, message: Option<String>) {
-        let Some(pin) = self.pin.take() else { return };
-        pin.release();
+        if self.pinned().is_none() {
+            return self.close_video();
+        }
+        self.close_video();
+        if let Some(pin) = self.pin.take() {
+            pin.release();
+        }
         log::write(if message.is_some() { "unpin closed" } else { "unpin" });
         self.message = message;
         unsafe {
@@ -386,18 +418,24 @@ impl App {
     fn pick(&mut self) {
         self.close_menu();
         if let Some(shield) = self.shield.take() {
+            self.scan_videos(false);
             return picker::stop(shield);
         }
         self.shield = picker::start(self.outline, self.instance).ok();
+        self.scan_videos(self.shield.is_some());
+    }
+
+    fn pinned(&self) -> Option<&Target> {
+        self.pin.as_ref().map(|pin| &pin.target).or(self.video.as_ref().map(|video| &video.target))
     }
 
     fn tip(&self) -> String {
-        if self.pin.is_some() { tr("tray.pinned") } else { "FloatPeg".into() }
+        if self.pinned().is_some() { tr("tray.pinned") } else { "FloatPeg".into() }
     }
 
     fn update_tray(&mut self) {
         let tip = self.tip();
-        self.tray.update(self.pin.is_some(), &tip);
+        self.tray.update(self.pinned().is_some(), &tip);
     }
 
     fn activated(&mut self, window: HWND, active: bool, within: bool) {

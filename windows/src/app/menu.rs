@@ -44,7 +44,7 @@ impl App {
     pub(super) fn layout_menu(&mut self) {
         let Some(menu) = &mut self.menu else { return };
         let view = panels::menu(&MenuState {
-            pinned: self.pin.as_ref().map(|pin| &pin.target),
+            pinned: self.pin.as_ref().map(|pin| &pin.target).or(self.video.as_ref().map(|video| &video.target)),
             windows: &menu.windows,
             message: self.message.as_deref(),
             expanded: menu.expanded,

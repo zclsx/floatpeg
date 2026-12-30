@@ -1,15 +1,19 @@
+use crate::shape::Area;
 use std::path::Path;
 use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_COLOR_DEFAULT, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+const BROWSERS: [&str; 6] = ["chrome", "msedge", "brave", "vivaldi", "opera", "chromium"];
 
 #[derive(Clone)]
 pub struct Target {
@@ -58,6 +62,11 @@ impl Target {
 
     pub fn describe(window: HWND) -> Target {
         Target { window, title: title(window), app: app_name(window), bounds: bounds(window) }
+    }
+
+    pub fn is_browser(&self) -> bool {
+        let app = self.app.to_lowercase();
+        BROWSERS.contains(&app.as_str()) && class_name(self.window).starts_with("Chrome_WidgetWin")
     }
 
     pub fn full_name(&self) -> String {
@@ -144,6 +153,11 @@ pub fn is_topmost(window: HWND) -> bool {
     unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
 
+fn lets_clicks_through(window: HWND) -> bool {
+    let through = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & through == through }
+}
+
 pub fn set_topmost(window: HWND, on: bool) -> Result<(), PinError> {
     unsafe {
         if IsHungAppWindow(window).as_bool() {
@@ -171,6 +185,33 @@ pub fn bounds(window: HWND) -> RECT {
     rect
 }
 
+pub fn area(rect: RECT) -> Area {
+    Area::new(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+}
+
+pub fn frame(window: HWND) -> Area {
+    let mut rect = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(window, &mut rect);
+    }
+    area(rect)
+}
+
+pub fn screens() -> Vec<Area> {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            (*(list.0 as *mut Vec<Area>)).push(area(info.rcWork));
+        }
+        true.into()
+    }
+    let mut screens: Vec<Area> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut screens as isize));
+    }
+    screens
+}
+
 pub fn process_id(window: HWND) -> u32 {
     let mut id = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut id)) };
@@ -196,6 +237,7 @@ fn is_pinnable(window: HWND) -> bool {
     !window.is_invalid()
         && unsafe { IsWindowVisible(window) }.as_bool()
         && !is_own(window)
+        && !lets_clicks_through(window)
         && !is_cloaked(window)
         && !matches!(
             class_name(window).as_str(),

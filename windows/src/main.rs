@@ -1,12 +1,19 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
+mod browser;
 mod canvas;
 mod config;
+mod controls;
+mod float;
+mod hidden;
+mod layer;
 mod log;
 mod panels;
 mod picker;
+mod shape;
 mod shortcut;
+mod stage;
 mod strings;
 mod surface;
 mod target;

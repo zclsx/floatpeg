@@ -1,3 +1,4 @@
+use crate::shape::Area;
 use crate::shortcut::Shortcut;
 use crate::strings::Language;
 use windows::core::{w, HSTRING, PCWSTR};
@@ -36,6 +37,38 @@ pub fn set_language(language: Option<Language>) {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("Language"));
         },
     }
+}
+
+pub fn float_area() -> Option<Area> {
+    let [x, y, w, h] = numbers(&text(ROOT, w!("FloatArea"))?)?;
+    (w > 0 && h > 0).then(|| Area::new(x as i32, y as i32, w as i32, h as i32))
+}
+
+pub fn set_float_area(area: Area) {
+    set_text(ROOT, w!("FloatArea"), &format!("{} {} {} {}", area.x, area.y, area.w, area.h));
+}
+
+pub fn hidden() -> Option<(isize, u32, bool)> {
+    let [window, process, was_topmost] = numbers(&text(ROOT, w!("HiddenWindow"))?)?;
+    Some((window as isize, process as u32, was_topmost != 0))
+}
+
+pub fn remember_hidden(window: Option<(isize, u32, bool)>) {
+    match window {
+        Some((window, process, was_topmost)) => set_text(ROOT, w!("HiddenWindow"), &format!("{window} {process} {}", was_topmost as u8)),
+        None => unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("HiddenWindow"));
+        },
+    }
+}
+
+fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
+    let values: Vec<i64> = text.split(' ').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+    values.try_into().ok()
+}
+
+pub fn uses_transparency() -> bool {
+    number(PERSONALIZE, w!("EnableTransparency")) != Some(0)
 }
 
 pub fn take_first_run() -> bool {
