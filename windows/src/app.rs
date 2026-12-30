@@ -293,7 +293,7 @@ impl App {
             }
             Command::Browser => self.hear_browser(),
             Command::Front => {
-                float::stop_keys();
+                float::front_changed();
                 self.front_changed();
             }
             Command::Video(event) => self.video_event(event),

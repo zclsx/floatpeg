@@ -75,6 +75,7 @@ struct State {
     is_shown: bool,
     press: Option<Press>,
     hook: Option<HHOOK>,
+    typing_over: HWND,
     held: Vec<Key>,
 }
 
@@ -131,6 +132,7 @@ pub fn open(source: HWND, area: Area, crop: Area, instance: HINSTANCE) -> Result
                 is_shown: false,
                 press: None,
                 hook: None,
+                typing_over: HWND::default(),
                 held: Vec::new(),
             })
         });
@@ -204,12 +206,18 @@ pub fn listen_to_keys() {
     with(|state| {
         if state.hook.is_none() && state.inside {
             state.hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) }.ok();
+            state.typing_over = unsafe { GetForegroundWindow() };
         }
     });
 }
 
-pub fn stop_keys() {
-    with(|state| state.quiet().into_iter().for_each(send));
+pub fn front_changed() {
+    let front = unsafe { GetForegroundWindow() };
+    with(|state| {
+        if !front.is_invalid() && front != state.typing_over {
+            state.quiet().into_iter().for_each(send);
+        }
+    });
 }
 
 pub fn settle() -> Vec<Event> {
