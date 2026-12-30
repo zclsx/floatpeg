@@ -1,6 +1,7 @@
 name: Windows
 on:
   push:
+    branches: ["**"]
     paths: ["windows/**", "mac/Resources/**", ".github/workflows/windows.yml"]
   pull_request:
     paths: ["windows/**", "mac/Resources/**", ".github/workflows/windows.yml"]
