@@ -28,6 +28,7 @@ pub enum Mouse {
     Drag,
     Down,
     Up,
+    Leave,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -270,6 +271,9 @@ impl State {
     }
 
     fn leave(&mut self) {
+        if self.inside {
+            send(Event::Mouse(Mouse::Leave, 0, 0));
+        }
         self.inside = false;
         self.hovered = None;
         if let Some(hook) = self.hook.take() {

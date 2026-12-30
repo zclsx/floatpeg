@@ -53,6 +53,10 @@ fn wait(what: &str, ready: impl Fn() -> bool) {
     while !ready() {
         if started.elapsed() > Duration::from_secs(20) {
             save("failed");
+            let front = unsafe { GetForegroundWindow() };
+            let mut name = [0u16; 128];
+            let size = unsafe { GetClassNameW(front, &mut name) } as usize;
+            say(&format!("front={front:?} {}", String::from_utf16_lossy(&name[..size])));
             panic!("{what}");
         }
         pump(20);
@@ -254,6 +258,7 @@ fn a_browser_video_floats_and_comes_back() {
     wait("the video plays", || read().ready == 1 && read().frames > 5);
     let window = unsafe { FindWindowW(w!("Chrome_WidgetWin_1"), None) }.unwrap();
     let home = bounds(window);
+    say(&format!("browser={window:?}"));
     let style = WS_POPUP | WS_VISIBLE;
     let other = unsafe { CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Other"), style, 700, 20, 300, 200, None, None, None, None) }.unwrap();
     let mut app = start();
@@ -298,13 +303,17 @@ fn a_browser_video_floats_and_comes_back() {
     assert_eq!(unsafe { GetForegroundWindow() }, other, "the browser takes the front");
     keys(&[VK_K]);
     wait("the key reaches the video", || read().keys == before.keys + 1);
+    let before = read();
     for step in 0..10 {
         point(x + step * 4, y);
     }
     pump(400);
-    say(&format!("moves={} leaves={}", read().moves - before.moves, read().leaves - before.leaves));
+    let after = read();
+    say(&format!("moves={} leaves={}", after.moves - before.moves, after.leaves - before.leaves));
+    assert!(after.moves - before.moves >= 5, "the video does not see the mouse");
+    assert_eq!(after.leaves, before.leaves, "the video thinks the mouse left");
     point(5, 700);
-    pump(400);
+    wait("the video sees the mouse leave", || read().leaves > after.leaves);
     let before = read();
     keys(&[VK_K]);
     pump(400);

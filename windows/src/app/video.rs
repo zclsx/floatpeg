@@ -11,8 +11,12 @@ use crate::{config, log, picker};
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_XBUTTON2, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+const UNTRACKED: MODIFIERKEYS_FLAGS = MK_XBUTTON2;
 
 pub(super) struct VideoPin {
     pub(super) target: Target,
@@ -47,6 +51,7 @@ impl App {
                     }
                     (None, sight) => {
                         if let Some(pin) = &mut self.video {
+                            pin.stage.front(unsafe { GetForegroundWindow() } == pin.target.window, Instant::now());
                             pin.stage.see(sight, asked);
                             self.stage_video();
                         }
@@ -154,20 +159,23 @@ impl App {
 
 impl VideoPin {
     fn mouse(&self, kind: Mouse, x: i32, y: i32) -> bool {
+        if kind == Mouse::Leave {
+            return unsafe { PostMessageW(Some(self.target.window), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)) }.is_ok();
+        }
         let Some(crop) = self.stage.crop().filter(|_| self.stage.accepts_input(Instant::now())) else { return false };
         let (float, window) = (target::frame(self.float), target::frame(self.target.window));
         let (left, top) = shape::point_in(crop, (float.w, float.h), x, y);
         let mut place = POINT { x: window.x + left, y: window.y + top };
         let (message, buttons) = match kind {
-            Mouse::Move => (WM_MOUSEMOVE, 0),
-            Mouse::Drag => (WM_MOUSEMOVE, 1),
-            Mouse::Down => (WM_LBUTTONDOWN, 1),
-            Mouse::Up => (WM_LBUTTONUP, 0),
+            Mouse::Move | Mouse::Leave => (WM_MOUSEMOVE, UNTRACKED),
+            Mouse::Drag => (WM_MOUSEMOVE, MK_LBUTTON),
+            Mouse::Down => (WM_LBUTTONDOWN, MK_LBUTTON),
+            Mouse::Up => (WM_LBUTTONUP, MODIFIERKEYS_FLAGS(0)),
         };
         unsafe {
             let _ = ScreenToClient(self.target.window, &mut place);
             let at = (place.y as u16 as isize) << 16 | place.x as u16 as isize;
-            PostMessageW(Some(self.target.window), message, WPARAM(buttons), LPARAM(at)).is_ok()
+            PostMessageW(Some(self.target.window), message, WPARAM(buttons.0 as usize), LPARAM(at)).is_ok()
         }
     }
 
