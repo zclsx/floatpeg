@@ -130,6 +130,25 @@ fn is_hidden(window: HWND) -> bool {
     unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 }
 }
 
+fn opacity(window: HWND) -> u8 {
+    let mut alpha = 255;
+    let _ = unsafe { GetLayeredWindowAttributes(window, None, Some(&mut alpha), None) };
+    alpha
+}
+
+fn takeoff(float: HWND, browser: HWND) -> Vec<(RECT, u8)> {
+    let started = Instant::now();
+    let mut steps = Vec::new();
+    while started.elapsed() < Duration::from_millis(600) {
+        let step = (bounds(float), opacity(browser));
+        if steps.last() != Some(&step) {
+            steps.push(step);
+        }
+        pump(4);
+    }
+    steps
+}
+
 fn keys(keys: &[VIRTUAL_KEY]) {
     let input = |key: &VIRTUAL_KEY, flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, dwFlags: flags, ..Default::default() } } };
     let down = keys.iter().map(|key| input(key, KEYBD_EVENT_FLAGS(0)));
@@ -280,6 +299,12 @@ fn a_browser_video_floats_and_comes_back() {
     wait("the float opens", || is_visible(w!("FloatPeg.Float")));
     wait("the browser hides", || is_hidden(window));
     let float = find(w!("FloatPeg.Float")).unwrap();
+    let steps = takeoff(float, window);
+    say(&format!("takeoff steps={} first={:?} last={:?}", steps.len(), steps[0], steps[steps.len() - 1]));
+    assert!(steps.len() > 8, "the video does not fly to its place");
+    assert!(steps[0].0.right - steps[0].0.left > 500, "the video does not leave from the page");
+    assert!(steps.windows(2).all(|pair| pair[1].1 <= pair[0].1), "the page flickers while it fades");
+    assert_eq!(steps[steps.len() - 1].1, 1, "the page does not fade out");
     point(5, 700);
     pump(500);
     focus(other);
@@ -318,6 +343,34 @@ fn a_browser_video_floats_and_comes_back() {
     keys(&[VK_K]);
     pump(400);
     assert_eq!(read().keys, before.keys, "keys reach the video after the mouse left");
+    let hide = [VK_CONTROL, VK_MENU, VK_H];
+    keys(&hide);
+    wait("the shortcut hides the float", || !is_visible(w!("FloatPeg.Float")));
+    let before = read();
+    pump(800);
+    save("concealed");
+    assert!(is_hidden(window) && opacity(window) == 1, "hiding the float shows the browser");
+    assert!(read().frames > before.frames, "the video stops while the float is hidden");
+    keys(&hide);
+    wait("the shortcut shows the float", || is_visible(w!("FloatPeg.Float")));
+    assert_eq!(bounds(float), area);
+
+    point(area.left + 28, area.top + 25);
+    let tip = || {
+        let mut tip = HWND::default();
+        while let Ok(next) = unsafe { FindWindowExW(None, Some(tip), w!("tooltips_class32"), None) } {
+            tip = next;
+            let mut process = 0;
+            unsafe { GetWindowThreadProcessId(tip, Some(&mut process)) };
+            if process == app.0.id() && unsafe { IsWindowVisible(tip) }.as_bool() {
+                return true;
+            }
+        }
+        false
+    };
+    wait("the button explains itself", tip);
+    save("tip");
+    let before = read();
     click(x, area.bottom - 12);
     wait("the player's own controls work", || read().clicks == before.clicks + 1);
 

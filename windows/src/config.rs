@@ -1,27 +1,25 @@
 use crate::shape::Area;
-use crate::shortcut::Shortcut;
+use crate::shortcut::{Shortcut, Slot};
 use crate::strings::Language;
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, BOOL, HSTRING, PCWSTR};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 const ROOT: PCWSTR = w!("Software\\FloatPeg");
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 const DWM: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 
-pub fn pin_shortcut() -> Shortcut {
-    number(ROOT, w!("PinShortcut")).and_then(Shortcut::unpack).unwrap_or(Shortcut::PIN)
+pub fn shortcut(slot: Slot) -> Shortcut {
+    number(ROOT, slot.setting()).and_then(Shortcut::unpack).unwrap_or_else(|| slot.standard())
 }
 
-pub fn pick_shortcut() -> Shortcut {
-    number(ROOT, w!("PickShortcut")).and_then(Shortcut::unpack).unwrap_or(Shortcut::PICK)
-}
-
-pub fn set_shortcuts(pin: Shortcut, pick: Shortcut) {
-    set_number(w!("PinShortcut"), pin.pack());
-    set_number(w!("PickShortcut"), pick.pack());
+pub fn set_shortcuts(shortcuts: [Shortcut; 3]) {
+    for (slot, shortcut) in Slot::ALL.into_iter().zip(shortcuts) {
+        set_number(slot.setting(), shortcut.pack());
+    }
 }
 
 pub fn language() -> Option<Language> {
@@ -69,6 +67,14 @@ fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
 
 pub fn uses_transparency() -> bool {
     number(PERSONALIZE, w!("EnableTransparency")) != Some(0)
+}
+
+pub fn uses_animation() -> bool {
+    let mut on = BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default());
+    }
+    on.as_bool()
 }
 
 pub fn take_first_run() -> bool {

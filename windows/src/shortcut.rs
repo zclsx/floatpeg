@@ -1,4 +1,40 @@
+use windows::core::{w, PCWSTR};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Slot {
+    Pin,
+    Pick,
+    Hide,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 3] = [Slot::Pin, Slot::Pick, Slot::Hide];
+
+    pub fn standard(self) -> Shortcut {
+        match self {
+            Slot::Pin => Shortcut::PIN,
+            Slot::Pick => Shortcut::PICK,
+            Slot::Hide => Shortcut::HIDE,
+        }
+    }
+
+    pub fn setting(self) -> PCWSTR {
+        match self {
+            Slot::Pin => w!("PinShortcut"),
+            Slot::Pick => w!("PickShortcut"),
+            Slot::Hide => w!("HideShortcut"),
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Slot::Pin => "settings.pin",
+            Slot::Pick => "settings.pick",
+            Slot::Hide => "settings.hide",
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Shortcut {
@@ -9,6 +45,7 @@ pub struct Shortcut {
 impl Shortcut {
     pub const PIN: Shortcut = Shortcut { modifiers: MOD_CONTROL.0 | MOD_ALT.0, key: b'T' as u32 };
     pub const PICK: Shortcut = Shortcut { modifiers: MOD_CONTROL.0 | MOD_ALT.0, key: b'P' as u32 };
+    pub const HIDE: Shortcut = Shortcut { modifiers: MOD_CONTROL.0 | MOD_ALT.0, key: b'H' as u32 };
 
     pub fn pack(self) -> u32 {
         self.modifiers << 16 | self.key

@@ -4,6 +4,7 @@ use crate::layer;
 use crate::shape::{self, Area, Part};
 use crate::surface::graphics;
 use crate::target;
+use crate::tip::Tips;
 use std::cell::RefCell;
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -57,6 +58,7 @@ struct State {
     float: HWND,
     overlay: HWND,
     thumbnail: isize,
+    tips: Option<Tips>,
     crop: Option<Area>,
     shape: Area,
     hovered: Option<Control>,
@@ -111,6 +113,7 @@ pub fn open(source: HWND, area: Area, crop: Area, instance: HINSTANCE) -> Result
                 float,
                 overlay,
                 thumbnail,
+                tips: Tips::new(float, instance),
                 crop: None,
                 shape: crop,
                 hovered: None,
@@ -121,7 +124,6 @@ pub fn open(source: HWND, area: Area, crop: Area, instance: HINSTANCE) -> Result
                 hook: None,
             })
         });
-        show(Some(crop));
         Ok(float)
     }
 }
@@ -153,11 +155,23 @@ pub fn show(crop: Option<Area>) {
             }
         }
         state.draw_picture();
+        state.place_tips();
         unsafe {
             let _ = SetWindowPos(state.float, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         state.draw_controls();
     });
+}
+
+pub fn fly(area: Area) -> bool {
+    with(|state| {
+        let is_free = state.press.is_none();
+        if is_free {
+            state.place(area);
+        }
+        is_free
+    })
+    .unwrap_or(false)
 }
 
 pub fn hide() {
@@ -220,6 +234,13 @@ impl State {
         }
         self.draw_picture();
         self.draw_controls();
+        self.place_tips();
+    }
+
+    fn place_tips(&self) {
+        if let Some(tips) = &self.tips {
+            tips.place(&self.controls(), self.scale());
+        }
     }
 
     fn draw_picture(&self) {

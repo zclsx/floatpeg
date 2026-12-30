@@ -1,8 +1,8 @@
-use super::{App, Command, Slot, DEBOUNCE};
+use super::{App, Command, DEBOUNCE};
 use crate::canvas::Rect;
 use crate::config;
 use crate::panels::{self, SettingsState};
-use crate::shortcut::Shortcut;
+use crate::shortcut::{Shortcut, Slot};
 use crate::strings::{tr, tr_with};
 use crate::surface::{self, graphics};
 use crate::view::View;
@@ -90,10 +90,7 @@ impl App {
         }
         let Some(shortcut) = Shortcut::new(modifiers, key) else { return };
         self.end_recording();
-        match slot {
-            Slot::Pin => self.apply(shortcut, config::pick_shortcut()),
-            Slot::Pick => self.apply(config::pin_shortcut(), shortcut),
-        }
+        self.apply(Slot::ALL.map(|other| if other == slot { shortcut } else { config::shortcut(other) }));
     }
 
     pub(super) fn end_recording(&mut self) {
@@ -102,15 +99,15 @@ impl App {
         }
     }
 
-    pub(super) fn apply(&mut self, pin: Shortcut, pick: Shortcut) {
+    pub(super) fn apply(&mut self, shortcuts: [Shortcut; 3]) {
         self.warning = None;
-        if pin == pick {
+        if (1..shortcuts.len()).any(|index| shortcuts[..index].contains(&shortcuts[index])) {
             self.warning = Some(tr("settings.duplicate"));
         } else {
-            let old = (config::pin_shortcut(), config::pick_shortcut());
-            config::set_shortcuts(pin, pick);
+            let old = Slot::ALL.map(config::shortcut);
+            config::set_shortcuts(shortcuts);
             if let Some(error) = self.register_hotkeys() {
-                config::set_shortcuts(old.0, old.1);
+                config::set_shortcuts(old);
                 self.register_hotkeys();
                 self.warning = Some(error);
             } else {
@@ -123,9 +120,10 @@ impl App {
     pub(super) fn register_hotkeys(&self) -> Option<String> {
         self.unregister_hotkeys();
         let mut error = None;
-        for (id, shortcut) in [(1, config::pin_shortcut()), (2, config::pick_shortcut())] {
+        for slot in Slot::ALL {
+            let shortcut = config::shortcut(slot);
             let modifiers = HOT_KEY_MODIFIERS(shortcut.modifiers) | MOD_NOREPEAT;
-            if unsafe { RegisterHotKey(Some(self.main), id, modifiers, shortcut.key) }.is_err() {
+            if unsafe { RegisterHotKey(Some(self.main), slot as i32, modifiers, shortcut.key) }.is_err() {
                 error = Some(tr_with("error.hotkey", &shortcut.label()));
             }
         }
@@ -133,9 +131,9 @@ impl App {
     }
 
     pub(super) fn unregister_hotkeys(&self) {
-        for id in [1, 2] {
+        for slot in Slot::ALL {
             unsafe {
-                let _ = UnregisterHotKey(Some(self.main), id);
+                let _ = UnregisterHotKey(Some(self.main), slot as i32);
             }
         }
     }

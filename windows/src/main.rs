@@ -5,6 +5,7 @@ mod browser;
 mod canvas;
 mod config;
 mod controls;
+mod flight;
 mod float;
 mod hidden;
 mod layer;
@@ -17,6 +18,7 @@ mod stage;
 mod strings;
 mod surface;
 mod target;
+mod tip;
 #[cfg(test)]
 mod tests;
 mod tray;

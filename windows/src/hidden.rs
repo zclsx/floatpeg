@@ -5,26 +5,39 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub struct Hidden {
     window: HWND,
     was_topmost: bool,
+    is_settled: bool,
 }
 
 const VEIL: u32 = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
 
 impl Hidden {
     pub fn new(window: HWND) -> Option<Hidden> {
-        let hidden = Hidden { window, was_topmost: target::is_topmost(window) };
+        let hidden = Hidden { window, was_topmost: target::is_topmost(window), is_settled: false };
         config::remember_hidden(Some((window.0 as isize, target::process_id(window), hidden.was_topmost)));
         unsafe {
             SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | VEIL as isize);
-            let veiled = SetLayeredWindowAttributes(window, COLORREF(0), 1, LWA_ALPHA).is_ok();
-            if !veiled || target::set_topmost(window, true).is_err() {
-                hidden.restore();
-                return None;
-            }
         }
-        Some(hidden)
+        if hidden.fade(255) {
+            return Some(hidden);
+        }
+        hidden.restore();
+        None
+    }
+
+    pub fn fade(&self, opacity: u8) -> bool {
+        unsafe { SetLayeredWindowAttributes(self.window, COLORREF(0), opacity, LWA_ALPHA) }.is_ok()
+    }
+
+    pub fn settle(&mut self) {
+        self.fade(1);
+        self.is_settled = true;
+        self.hold();
     }
 
     pub fn hold(&self) {
+        if !self.is_settled {
+            return;
+        }
         unsafe {
             if IsIconic(self.window).as_bool() {
                 let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE);
@@ -57,7 +70,7 @@ impl Hidden {
         let Some((window, process, was_topmost)) = config::hidden() else { return };
         let window = HWND(window as *mut _);
         if target::process_id(window) == process {
-            Hidden { window, was_topmost }.restore();
+            Hidden { window, was_topmost, is_settled: true }.restore();
         } else {
             config::remember_hidden(None);
         }

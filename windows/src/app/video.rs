@@ -1,6 +1,7 @@
 use super::App;
 use crate::browser::{Answer, Ask, Video};
 use crate::controls::Control;
+use crate::flight::Flight;
 use crate::float::{self, Event, Mouse};
 use crate::hidden::Hidden;
 use crate::shape::{self, Area};
@@ -23,6 +24,9 @@ pub(super) struct VideoPin {
     stage: Stage,
     float: HWND,
     hidden: Option<Hidden>,
+    takeoff: Option<Area>,
+    flight: Option<Flight>,
+    pub(super) is_concealed: bool,
 }
 
 impl App {
@@ -75,7 +79,15 @@ impl App {
             }
         }
         log::write("video");
-        self.video = Some(VideoPin { target, stage: Stage::new(video, window, asked), float, hidden: None });
+        self.video = Some(VideoPin {
+            target,
+            stage: Stage::new(video, window, asked),
+            float,
+            hidden: None,
+            takeoff: Some(video),
+            flight: None,
+            is_concealed: false,
+        });
         unsafe {
             SetTimer(Some(self.main), super::HOLD_TIMER, 500, None);
         }
@@ -112,11 +124,17 @@ impl App {
                     if pin.hidden.is_none() {
                         return self.unpin(Some(tr("error.elevated")));
                     }
-                    let _ = target::set_topmost(pin.float, true);
+                    pin.take_off(self.main);
                 }
-                float::show(crop);
+                if pin.is_concealed {
+                    pin.land(self.main);
+                    float::hide();
+                } else {
+                    float::show(crop);
+                }
             }
             Scene::Page => {
+                pin.stop_flight(self.main);
                 float::hide();
                 if let Some(hidden) = pin.hidden.take() {
                     hidden.restore();
@@ -125,9 +143,28 @@ impl App {
         }
     }
 
+    pub(super) fn conceal_video(&mut self) {
+        if let Some(pin) = &mut self.video {
+            pin.is_concealed = !pin.is_concealed;
+            self.stage_video();
+        }
+    }
+
+    pub(super) fn fly(&mut self) {
+        let Some(pin) = &mut self.video else { return };
+        let Some(step) = pin.flight.map(|flight| flight.at(Instant::now())) else { return };
+        if step.landed || !float::fly(step.area) {
+            return pin.land(self.main);
+        }
+        if let Some(hidden) = &pin.hidden {
+            hidden.fade(step.page);
+        }
+    }
+
     pub(super) fn close_video(&mut self) {
         self.awaited = None;
-        let Some(pin) = self.video.take() else { return };
+        let Some(mut pin) = self.video.take() else { return };
+        pin.stop_flight(self.main);
         self.browser.ask(Ask::Rest);
         float::close();
         if let Some(hidden) = pin.hidden {
@@ -158,6 +195,38 @@ impl App {
 }
 
 impl VideoPin {
+    fn take_off(&mut self, main: HWND) {
+        let to = target::frame(self.float);
+        let from = self.takeoff.take().filter(|_| !self.is_concealed).unwrap_or(to);
+        self.flight = Some(Flight::new(from, to, Instant::now()));
+        if !config::uses_animation() {
+            return self.land(main);
+        }
+        float::fly(from);
+        unsafe {
+            SetTimer(Some(main), super::FLIGHT_TIMER, 10, None);
+        }
+    }
+
+    fn stop_flight(&mut self, main: HWND) -> bool {
+        let Some(flight) = self.flight.take() else { return false };
+        unsafe {
+            let _ = KillTimer(Some(main), super::FLIGHT_TIMER);
+        }
+        float::fly(flight.to);
+        true
+    }
+
+    fn land(&mut self, main: HWND) {
+        if !self.stop_flight(main) {
+            return;
+        }
+        if let Some(hidden) = &mut self.hidden {
+            hidden.settle();
+            let _ = target::set_topmost(self.float, true);
+        }
+    }
+
     fn mouse(&self, kind: Mouse, x: i32, y: i32) -> bool {
         if kind == Mouse::Leave {
             return unsafe { PostMessageW(Some(self.target.window), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)) }.is_ok();

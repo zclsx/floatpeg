@@ -21,6 +21,8 @@ pub mod glyph {
     pub const CHEVRON: char = '\u{E70D}';
     pub const CLOSE: char = '\u{E8BB}';
     pub const WINDOW: char = '\u{E737}';
+    pub const SHOW: char = '\u{E890}';
+    pub const HIDE: char = '\u{ED1A}';
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

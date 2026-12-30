@@ -98,6 +98,22 @@ fn the_running_app_pins_opens_its_panels_and_quits() {
     settle();
     assert!(!is_topmost(sample));
 
+    press(&shortcut);
+    wait("the shortcut did not pin again", || is_topmost(sample));
+    let hide = [VK_CONTROL, VK_MENU, VK_H];
+    press(&hide);
+    wait("the pinned window did not hide", || unsafe { IsIconic(sample) }.as_bool());
+    settle();
+    press(&hide);
+    wait("the pinned window did not come back", || !unsafe { IsIconic(sample) }.as_bool());
+    settle();
+    assert!(is_topmost(sample));
+    press(&[VK_F24]);
+    let _ = unsafe { SetForegroundWindow(sample) };
+    wait("the sample is not in front again", || unsafe { GetForegroundWindow() } == sample);
+    press(&shortcut);
+    wait("the shortcut did not unpin again", || !is_topmost(sample));
+
     send(main, TRAY, 0, SELECT);
     wait("the menu did not open", || find(w!("FloatPeg.Surface")).is_some());
     settle();
