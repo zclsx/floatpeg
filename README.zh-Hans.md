@@ -16,8 +16,8 @@
 
 目前提供的是 **Mac 预览版**，已在 macOS 26 上测试，尚未在 macOS 14 和 15 上测试。Windows 版请看[下方说明](#在-windows-上安装)。
 
-1. 前往 [Releases](https://github.com/zclsx/floatpeg/releases)，在“Assets”下下载文件名以 `-macos-arm64.zip` 结尾的压缩包。
-2. 解压后，将 FloatPeg 移到“应用程序”文件夹，然后打开它。
+1. 前往 [Releases](https://github.com/zclsx/floatpeg/releases)，在“Assets”下下载文件名以 `-macos-arm64.dmg` 结尾的文件。
+2. 打开它，把 FloatPeg 拖到“应用程序”（Applications）文件夹，再从那里打开 FloatPeg。
 3. 预览版尚未通过 Apple 公证。如果 macOS 阻止打开，请先确认文件来自本项目且你信任这个 App，再前往“系统设置 → 隐私与安全”点按“仍要打开”。
 
 打开后，在菜单栏找到图钉。FloatPeg 不会出现在程序坞中。首次启动时，请按屏幕提示开启两项权限。
@@ -100,6 +100,8 @@ cd floatpeg
 ./mac/build.sh
 open mac/build/FloatPeg.app
 ```
+
+构建完成后，运行 `./mac/package.sh` 可以制作拖拽安装的 DMG。首次运行会下载两个小型 Python 包。
 
 以下两条命令分别测试首次设置流程以及窗口和视频的运行逻辑。前者不会申请系统权限，后者大约需要几分钟。
 

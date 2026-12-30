@@ -16,8 +16,8 @@ Press `⌃⌥T` to [pin a terminal](#pin-a-window) and watch a build while you e
 
 We’ve tested the **Mac preview** on macOS 26, but haven’t tested it on macOS 14 or 15 yet. For Windows, see [below](#install-on-windows).
 
-1. Open [Releases](https://github.com/zclsx/floatpeg/releases) and download the file ending in `-macos-arm64.zip` under **Assets**.
-2. Unzip it, move **FloatPeg** to **Applications**, then open it.
+1. Open [Releases](https://github.com/zclsx/floatpeg/releases) and download the file ending in `-macos-arm64.dmg` under **Assets**.
+2. Open it and drag **FloatPeg** to **Applications**. Then open FloatPeg from there.
 3. This preview has not been notarized by Apple. If macOS blocks it, choose **System Settings → Privacy & Security → Open Anyway** only if you trust the app and downloaded it from this repository.
 
 Look for the pin in the menu bar. FloatPeg has no Dock icon. On first launch, follow the setup guide to grant two permissions.
@@ -100,6 +100,8 @@ cd floatpeg
 ./mac/build.sh
 open mac/build/FloatPeg.app
 ```
+
+To make the drag-to-install disk image after building, run `./mac/package.sh`. The first run downloads two small Python packages.
 
 To run the tests, use the commands below. The first checks setup without requesting system permissions. The second checks window and video behavior and takes a few minutes.
 
