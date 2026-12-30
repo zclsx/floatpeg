@@ -39,6 +39,7 @@
 "settings.reset" = "Restore Default Shortcuts";
 "settings.version" = "Version %@";
 "onboarding.title" = "Set Up FloatPeg";
+"onboarding.install" = "Drag FloatPeg to the Applications folder, then open it from there.";
 "onboarding.body" = "Complete the steps below. FloatPeg will guide you through each one.";
 "onboarding.accessibility" = "Accessibility";
 "onboarding.accessibilityWhy" = "Switch to, move, and control the pinned window";
@@ -52,6 +53,10 @@
 "onboarding.finish" = "Done";
 "onboarding.ready" = "All set. Press %@ to pin the current window.";
 "onboarding.restartFailed" = "Could not restart. Quit and open FloatPeg again.";
+"onboarding.prompt" = "Use macOS Prompt";
+"onboarding.drag" = "Not there? Drag this to the list";
+"onboarding.dragHint" = "Turn on FloatPeg in the list.";
+"onboarding.dismiss" = "Dismiss tip";
 "onboarding.reopen" = "Open Settings";
 "onboarding.pending" = "Pending";
 "onboarding.enable" = "Allow in Settings";

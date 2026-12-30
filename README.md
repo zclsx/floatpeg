@@ -20,7 +20,7 @@ We’ve tested the **Mac preview** on macOS 26, but haven’t tested it on macOS
 2. Open it and drag **FloatPeg** to **Applications**. Then open FloatPeg from there.
 3. This preview has not been notarized by Apple. If macOS blocks it, choose **System Settings → Privacy & Security → Open Anyway** only if you trust the app and downloaded it from this repository.
 
-Look for the pin in the menu bar. FloatPeg has no Dock icon. On first launch, follow the setup guide to grant two permissions.
+Look for the pin in the menu bar. FloatPeg has no Dock icon. On first launch, follow the setup guide to grant two permissions. It opens each list in System Settings for you. Turn on **FloatPeg** there, or drag it in from the small card if it is missing.
 
 | Permission | Why FloatPeg needs it |
 |---|---|

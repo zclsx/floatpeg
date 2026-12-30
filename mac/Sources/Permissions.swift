@@ -25,21 +25,23 @@ enum Permissions {
     static var screen: Bool { CGPreflightScreenCaptureAccess() }
     static var granted: Bool { accessibility && screen }
 
-    static func request(_ step: Step, reopen: Bool) {
+    static func request(_ step: Step, usePrompt: Bool,
+                        openSettings: @MainActor (String) -> Bool = { open($0) },
+                        requestScreen: () -> Bool = CGRequestScreenCaptureAccess) {
         switch step {
         case .accessibility:
-            if reopen { return open("Privacy_Accessibility") }
+            if !usePrompt && openSettings("Privacy_Accessibility") { return }
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
             _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
         case .screen:
-            if !reopen && CGRequestScreenCaptureAccess() { return }
-            open("Privacy_ScreenCapture")
+            if !usePrompt && openSettings("Privacy_ScreenCapture") { return }
+            if !requestScreen() { _ = openSettings("Privacy_ScreenCapture") }
         case .confirmation:
             ScreenConfirmation.request()
         }
     }
 
-    private static func open(_ pane: String) {
+    private static func open(_ pane: String) -> Bool {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
     }
 }

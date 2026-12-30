@@ -39,6 +39,7 @@
 "settings.reset" = "還原預設快捷鍵";
 "settings.version" = "版本 %@";
 "onboarding.title" = "設定 FloatPeg";
+"onboarding.install" = "請先把 FloatPeg 拖到「應用程式」資料夾，再從那裡打開。";
 "onboarding.body" = "請依序完成以下步驟。FloatPeg 會自動引導你到下一步。";
 "onboarding.accessibility" = "輔助使用";
 "onboarding.accessibilityWhy" = "切換、移動和操作置頂的視窗";
@@ -52,6 +53,10 @@
 "onboarding.finish" = "完成";
 "onboarding.ready" = "設定完成，按 %@ 置頂目前視窗。";
 "onboarding.restartFailed" = "無法重新啟動，請結束後再打開 FloatPeg。";
+"onboarding.prompt" = "改用系統提示";
+"onboarding.drag" = "找不到？把這個拖到列表";
+"onboarding.dragHint" = "在列表中打開 FloatPeg 的開關。";
+"onboarding.dismiss" = "關閉提示";
 "onboarding.reopen" = "開啟系統設定";
 "onboarding.pending" = "待授權";
 "onboarding.enable" = "請開啟";

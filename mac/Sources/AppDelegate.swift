@@ -12,7 +12,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var message: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let notice = OnboardingWindow.installationNotice(for: Bundle.main.bundleURL) {
+            NSApp.activate(ignoringOtherApps: true)
+            notice.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        #if PERMISSION_TEST
+        statusItem.length = NSStatusItem.variableLength
+        statusItem.button?.title = "Test"
+        statusItem.button?.imagePosition = .imageLeft
+        statusItem.button?.toolTip = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+        #endif
         statusItem.button?.target = self
         statusItem.button?.action = #selector(toggleMenu)
         menu = StatusMenu(actions: .init(
@@ -90,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func suspendHotKeys(_ suspended: Bool) -> String? {
+        #if PERMISSION_TEST
+        return nil
+        #else
         hotKeys = []
         guard !suspended else { return nil }
         let bindings: [(Shortcut, @MainActor () -> Void)] = [
@@ -105,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let hotKey { hotKeys.append(hotKey) } else { error = L("error.hotkey", shortcut.label) }
         }
         return error
+        #endif
     }
 
     func select(_ window: WindowInfo, video: WebVideo? = nil) {

@@ -6,10 +6,12 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let screen = Status()
     private let confirmation = Status()
     private let setup = NSButton(title: L("onboarding.start"), target: nil, action: nil)
+    private let prompt = NSButton(title: L("onboarding.prompt"), target: nil, action: nil)
     private let restart = NSButton(title: L("onboarding.restart"), target: nil, action: nil)
     private let hint = GlassWindow.text(L("onboarding.hint"), size: 12, color: .secondaryLabelColor)
     private let read: @MainActor () -> Permissions.Status
     private let request: @MainActor (Permissions.Step, Bool) -> Void
+    private let card: PermissionCard
     private var waitingFor: Permissions.Step?
     private var timer: Timer?
     private var finished = false
@@ -17,7 +19,9 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     let window: GlassWindow
 
     init(read: @escaping @MainActor () -> Permissions.Status = { Permissions.status },
-         request: @escaping @MainActor (Permissions.Step, Bool) -> Void = { Permissions.request($0, reopen: $1) }) {
+         settingsFrame: @escaping @MainActor () -> CGRect? = { PermissionCard.settingsFrame() },
+         request: @escaping @MainActor (Permissions.Step, Bool) -> Void = { Permissions.request($0, usePrompt: $1) }) {
+        card = PermissionCard(target: settingsFrame)
         self.read = read
         self.request = request
         let icon = NSImageView(image: NSApp.applicationIconImage)
@@ -31,10 +35,15 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         setup.keyEquivalent = "\r"
         restart.bezelStyle = .inline
         restart.isHidden = true
+        prompt.bezelStyle = .inline
+        prompt.isHidden = true
         let help = NSStackView(views: [hint, restart])
+        help.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         help.alignment = .leading
         help.orientation = .vertical
         help.spacing = 3
+        let footer = NSStackView(views: [help, NSView(), prompt, setup])
+        footer.distribution = .fill
         window = GlassWindow(title: L("onboarding.title"), width: 490, rows: [
             header,
             GlassWindow.text(L("onboarding.body")),
@@ -42,18 +51,37 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             Self.item("onboarding.screen", screen),
             Self.item("onboarding.confirmation", confirmation),
             divider,
-            GlassWindow.row(help, setup)
+            footer
         ])
         super.init()
         window.delegate = self
+        card.onClose = { [weak self] in self?.window.present() }
         setup.target = self
         setup.action = #selector(start)
+        prompt.target = self
+        prompt.action = #selector(showPrompt)
         restart.target = self
         restart.action = #selector(relaunch)
     }
 
+    static func installationNotice(for app: URL, isReadOnly: @MainActor (URL) -> Bool = { isOnReadOnlyVolume($0) }) -> NSAlert? {
+        let path = app.standardizedFileURL.path
+        guard path.contains("/AppTranslocation/") || path.hasPrefix("/Volumes/") && isReadOnly(app) else { return nil }
+        let notice = NSAlert()
+        notice.messageText = L("onboarding.title")
+        notice.informativeText = L("onboarding.install")
+        notice.addButton(withTitle: L("menu.quit"))
+        return notice
+    }
+
+    private static func isOnReadOnlyVolume(_ app: URL) -> Bool {
+        (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
+    }
+
     func present() {
+        card.dismiss()
         let status = read()
+        if waitingFor != status.next { waitingFor = nil }
         guard status.next != nil else { return window.close() }
         finished = false
         restartFailed = false
@@ -66,6 +94,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        card.dismiss()
         timer?.invalidate()
         timer = nil
         waitingFor = nil
@@ -73,6 +102,12 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     @objc private func start() {
         if finished { window.close() } else { refresh(userInitiated: true) }
+    }
+
+    @objc private func showPrompt() {
+        guard let step = waitingFor, step != .confirmation, read().next == step else { return refresh() }
+        card.follow(step)
+        request(step, true)
     }
 
     private func finish() {
@@ -85,8 +120,15 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func refresh(userInitiated: Bool = false) {
         let status = read()
-        guard let next = status.next else { return finish() }
         let previous = waitingFor
+        if let previous, previous != status.next {
+            let returnToGuide = card.isBesideSettings
+            card.dismiss()
+            if returnToGuide && (status.next == nil || status.next == .confirmation) {
+                window.present()
+            }
+        }
+        guard let next = status.next else { return finish() }
         let advance = previous == .accessibility && next == .screen
         if userInitiated || advance {
             waitingFor = next
@@ -94,17 +136,25 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             waitingFor = nil
         }
         update(status)
-        if userInitiated || advance { request(next, previous == next) }
+        if userInitiated || advance {
+            if next != .confirmation { card.follow(next) }
+            request(next, false)
+        }
     }
 
     func update(_ status: Permissions.Status) {
         accessibility.show(granted: status.accessibility, current: waitingFor == .accessibility)
         screen.show(granted: status.screen, current: waitingFor == .screen)
         confirmation.show(granted: status.screen && status.confirmed, current: waitingFor == .confirmation, prompt: "onboarding.confirm")
+        prompt.isHidden = waitingFor != .accessibility && waitingFor != .screen
         restart.isHidden = waitingFor != .screen
         if finished {
             setup.title = L("onboarding.finish")
+            #if PERMISSION_TEST
+            hint.stringValue = L("onboarding.granted")
+            #else
             hint.stringValue = L("onboarding.ready", Settings.pinShortcut.label)
+            #endif
         } else {
             setup.title = L(status.next == .confirmation ? "onboarding.continue" : waitingFor == nil ? "onboarding.start" : "onboarding.reopen")
             hint.stringValue = L(waitingFor != .screen ? "onboarding.hint" : restartFailed ? "onboarding.restartFailed" : "onboarding.restartHint")

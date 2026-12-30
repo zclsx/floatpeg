@@ -2,7 +2,7 @@ import Foundation
 
 enum Log {
     static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/FloatPeg.log")
+        .appendingPathComponent("Library/Logs/\(ProcessInfo.processInfo.processName).log")
     private static let limit = 512 * 1024
     private static let formatter = ISO8601DateFormatter()
 
