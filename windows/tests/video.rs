@@ -225,6 +225,7 @@ fn browser() -> PathBuf {
 fn start() -> Process {
     let app = Process(Command::new(env!("CARGO_BIN_EXE_FloatPeg")).spawn().unwrap());
     wait("the app starts", || find(w!("FloatPeg.Main")).is_some());
+    pump(800);
     app
 }
 
