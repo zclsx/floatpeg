@@ -2,8 +2,10 @@ use super::App;
 use crate::browser::{Answer, Ask, Video};
 use crate::controls::Control;
 use crate::flight::Flight;
-use crate::float::{self, Event, Key, Mouse};
+use crate::float::{self, Event, Mouse};
 use crate::hidden::Hidden;
+use crate::keyboard::Key;
+use crate::pinned::Pinned;
 use crate::shape::{self, Area};
 use crate::stage::{Scene, Sight, Stage};
 use crate::strings::tr;
@@ -19,8 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const UNTRACKED: MODIFIERKEYS_FLAGS = MK_XBUTTON2;
 
-pub(super) struct VideoPin {
-    pub(super) target: Target,
+pub struct VideoPin {
+    pub target: Target,
     stage: Stage,
     float: HWND,
     hidden: Option<Hidden>,
@@ -40,7 +42,8 @@ impl App {
     pub(super) fn follow(&mut self, video: Video) {
         self.unpin(None);
         self.message = None;
-        self.awaited = Target::at(HWND(video.window as *mut _));
+        let Some(target) = Target::at(HWND(video.window as *mut _)) else { return self.refuse() };
+        self.pinned = Pinned::Awaiting(target);
         self.browser.ask(Ask::Follow(video.id, self.turn));
     }
 
@@ -49,32 +52,35 @@ impl App {
             match answer {
                 Answer::Videos(videos) => picker::offer(videos),
                 Answer::Sight(turn, ..) if turn != self.turn => {}
-                Answer::Sight(_, sight, asked) => match (self.awaited.take(), sight) {
-                    (Some(target), Sight::Shown { video, window }) => self.open_float(target, video, window, asked),
-                    (Some(target), Sight::Unsure) => self.awaited = Some(target),
-                    (Some(_), _) => {
-                        self.browser.ask(Ask::Rest);
-                        self.fail(tr("error.cannotPin"));
-                    }
-                    (None, sight) => {
-                        if let Some(pin) = &mut self.video {
-                            pin.stage.front(unsafe { GetForegroundWindow() } == pin.target.window, Instant::now());
-                            pin.stage.see(sight, asked);
-                            self.stage_video();
-                        }
-                    }
-                },
+                Answer::Sight(_, sight, asked) => self.hear_sight(sight, asked),
             }
         }
+    }
+
+    fn hear_sight(&mut self, sight: Sight, asked: Instant) {
+        if let Pinned::Awaiting(target) = &self.pinned {
+            return match sight {
+                Sight::Shown { video, window } => self.open_float(target.clone(), video, window, asked),
+                Sight::Unsure => {}
+                Sight::Elsewhere | Sight::Lost => self.refuse(),
+            };
+        }
+        if let Some(pin) = self.pinned.video() {
+            pin.stage.front(unsafe { GetForegroundWindow() } == pin.target.window, Instant::now());
+            pin.stage.see(sight, asked);
+            self.stage_video();
+        }
+    }
+
+    fn refuse(&mut self) {
+        self.release();
+        self.fail(tr("error.cannotPin"));
     }
 
     fn open_float(&mut self, target: Target, video: Area, window: Area, asked: Instant) {
         let place = shape::crop(video, window).map(|crop| (crop, place(target.window, crop)));
         let opened = place.and_then(|(crop, area)| float::open(target.window, area, crop, self.instance).ok());
-        let Some(float) = opened else {
-            self.browser.ask(Ask::Rest);
-            return self.fail(tr("error.cannotPin"));
-        };
+        let Some(float) = opened else { return self.refuse() };
         if unsafe { GetForegroundWindow() } == target.window {
             let next = Target::all().into_iter().find(|other| other.window != target.window).map(|other| other.window);
             unsafe {
@@ -83,7 +89,7 @@ impl App {
         }
         log::write("video");
         self.is_guarded = self.is_guarded || guard::start();
-        self.video = Some(VideoPin {
+        self.pinned = Pinned::Video(VideoPin {
             target,
             stage: Stage::new(video, window, asked),
             float,
@@ -102,14 +108,14 @@ impl App {
     }
 
     pub(super) fn front_changed(&mut self) {
-        if let Some(pin) = &mut self.video {
+        if let Some(pin) = self.pinned.video() {
             pin.stage.front(unsafe { GetForegroundWindow() } == pin.target.window, Instant::now());
             self.stage_video();
         }
     }
 
     pub(super) fn hold_video(&mut self) {
-        let Some(pin) = &self.video else { return };
+        let Some(pin) = self.pinned.video() else { return };
         if !unsafe { IsWindow(Some(pin.target.window)) }.as_bool() {
             return self.unpin(Some(tr("error.windowClosed")));
         }
@@ -144,7 +150,7 @@ impl App {
     }
 
     fn stage_video(&mut self) {
-        let Some(pin) = &mut self.video else { return };
+        let Some(pin) = self.pinned.video() else { return };
         match pin.stage.scene(Instant::now()) {
             Scene::Float(crop) => {
                 if pin.hidden.is_none() {
@@ -175,14 +181,14 @@ impl App {
     }
 
     pub(super) fn conceal_video(&mut self) {
-        if let Some(pin) = &mut self.video {
+        if let Some(pin) = self.pinned.video() {
             pin.is_concealed = !pin.is_concealed;
             self.stage_video();
         }
     }
 
     pub(super) fn fly(&mut self) {
-        let Some(pin) = &mut self.video else { return };
+        let Some(pin) = self.pinned.video() else { return };
         let Some(step) = pin.flight.map(|flight| flight.at(Instant::now())) else { return };
         if step.landed || !float::fly(step.area) {
             return pin.land(self.main);
@@ -192,23 +198,27 @@ impl App {
         }
     }
 
-    pub(super) fn close_video(&mut self) {
-        self.awaited = None;
+    pub(super) fn release(&mut self) {
         self.turn += 1;
         self.browser.ask(Ask::Rest);
         for event in float::settle() {
             self.video_event(event);
         }
-        let Some(mut pin) = self.video.take() else { return };
-        pin.stop_flight(self.main);
-        float::close();
-        if let Some(hidden) = pin.hidden {
-            self.give_back(hidden);
+        match std::mem::take(&mut self.pinned) {
+            Pinned::Nothing | Pinned::Awaiting(_) => {}
+            Pinned::Window(pin) => pin.release(),
+            Pinned::Video(mut pin) => {
+                pin.stop_flight(self.main);
+                float::close();
+                if let Some(hidden) = pin.hidden {
+                    self.give_back(hidden);
+                }
+            }
         }
     }
 
     pub(super) fn video_event(&mut self, event: Event) {
-        let Some(pin) = &mut self.video else { return };
+        let Some(pin) = self.pinned.video() else { return };
         match event {
             Event::Control(Control::Return) => unsafe {
                 let _ = SetForegroundWindow(pin.target.window);

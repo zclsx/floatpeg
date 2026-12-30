@@ -45,7 +45,7 @@ impl App {
         let concealed = self.is_concealed();
         let Some(menu) = &mut self.menu else { return };
         let view = panels::menu(&MenuState {
-            pinned: self.pin.as_ref().map(|pin| &pin.target).or(self.video.as_ref().map(|video| &video.target)),
+            pinned: self.pinned.target(),
             concealed,
             windows: &menu.windows,
             message: self.message.as_deref(),
@@ -74,7 +74,7 @@ impl App {
     }
 
     pub(super) fn scroll(&mut self, down: bool) {
-        let pinned = self.pinned().map(|pinned| pinned.window);
+        let pinned = self.pinned.target().map(|pinned| pinned.window);
         let Some(menu) = &mut self.menu else { return };
         if !menu.expanded {
             return;

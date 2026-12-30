@@ -1,5 +1,6 @@
 use crate::app::{self, Command};
 use crate::controls::{Control, Controls, Look};
+use crate::keyboard::{self, Key, Keyboard};
 use crate::layer;
 use crate::shape::{self, Area, Part};
 use crate::surface::graphics;
@@ -21,7 +22,6 @@ const CONTROLS: PCWSTR = w!("FloatPeg.Controls");
 const FADE: usize = 1;
 const STEP: i32 = 28;
 const SLACK: i32 = 4;
-const KEYS: [VIRTUAL_KEY; 7] = [VK_J, VK_K, VK_L, VK_M, VK_SPACE, VK_LEFT, VK_RIGHT];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mouse {
@@ -38,13 +38,6 @@ pub enum Event {
     Key(Key, bool),
     Control(Control),
     Placed,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Key {
-    pub code: u32,
-    pub scan: u32,
-    pub extended: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,9 +67,7 @@ struct State {
     opacity: i32,
     is_shown: bool,
     press: Option<Press>,
-    hook: Option<HHOOK>,
-    typing_over: HWND,
-    held: Vec<Key>,
+    keyboard: Keyboard,
 }
 
 thread_local! {
@@ -131,9 +122,7 @@ pub fn open(source: HWND, area: Area, crop: Area, instance: HINSTANCE) -> Result
                 opacity: 0,
                 is_shown: false,
                 press: None,
-                hook: None,
-                typing_over: HWND::default(),
-                held: Vec::new(),
+                keyboard: Keyboard::default(),
             })
         });
         Ok(float)
@@ -141,11 +130,9 @@ pub fn open(source: HWND, area: Area, crop: Area, instance: HINSTANCE) -> Result
 }
 
 pub fn close() {
-    let Some(state) = STATE.with(|state| state.borrow_mut().take()) else { return };
+    let Some(mut state) = STATE.with(|state| state.borrow_mut().take()) else { return };
+    let _ = state.keyboard.stop();
     unsafe {
-        if let Some(hook) = state.hook {
-            let _ = UnhookWindowsHookEx(hook);
-        }
         let _ = DwmUnregisterThumbnail(state.thumbnail);
         let _ = DestroyWindow(state.overlay);
         let _ = DestroyWindow(state.float);
@@ -204,17 +191,15 @@ pub fn hide() {
 
 pub fn listen_to_keys() {
     with(|state| {
-        if state.hook.is_none() && state.inside {
-            state.hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) }.ok();
-            state.typing_over = unsafe { GetForegroundWindow() };
+        if state.inside {
+            state.keyboard.listen(Some(typed));
         }
     });
 }
 
 pub fn front_changed() {
-    let front = unsafe { GetForegroundWindow() };
     with(|state| {
-        if !front.is_invalid() && front != state.typing_over {
+        if state.keyboard.is_elsewhere() {
             state.quiet().into_iter().for_each(send);
         }
     });
@@ -340,29 +325,7 @@ impl State {
     }
 
     fn quiet(&mut self) -> Vec<Event> {
-        if let Some(hook) = self.hook.take() {
-            unsafe {
-                let _ = UnhookWindowsHookEx(hook);
-            }
-        }
-        self.held.drain(..).map(|key| Event::Key(key, false)).collect()
-    }
-
-    fn take_key(&mut self, key: Key, is_down: bool, with_modifier: bool) -> bool {
-        let place = self.held.iter().position(|held| held.code == key.code);
-        match (is_down, place) {
-            (true, Some(_)) => true,
-            (true, None) if with_modifier || !self.is_shown || self.crop.is_none() => false,
-            (true, None) => {
-                self.held.push(key);
-                true
-            }
-            (false, Some(index)) => {
-                self.held.remove(index);
-                true
-            }
-            (false, None) => false,
-        }
+        self.keyboard.stop().into_iter().map(|key| Event::Key(key, false)).collect()
     }
 
     fn fade(&self) {
@@ -462,18 +425,12 @@ pub fn work_area(window: HWND) -> Area {
     target::area(info.rcWork)
 }
 
-unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code != HC_ACTION as i32 {
-        return CallNextHookEx(None, code, wparam, lparam);
-    }
-    let info = *(lparam.0 as *const KBDLLHOOKSTRUCT);
-    let held = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|key| GetAsyncKeyState(key.0 as i32) < 0);
-    if KEYS.iter().any(|key| key.0 as u32 == info.vkCode) {
-        let key = Key { code: info.vkCode, scan: info.scanCode, extended: info.flags.0 & LLKHF_EXTENDED.0 != 0 };
-        let is_down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        let is_ours = with(|state| state.take_key(key, is_down, held)).unwrap_or(false);
+unsafe extern "system" fn typed(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let stroke = if code == HC_ACTION as i32 { keyboard::stroke(wparam, lparam) } else { None };
+    if let Some(stroke) = stroke {
+        let is_ours = with(|state| state.keyboard.takes(stroke, state.is_shown && state.crop.is_some())).unwrap_or(false);
         if is_ours {
-            send(Event::Key(key, is_down));
+            send(Event::Key(stroke.key, stroke.is_down));
             return LRESULT(1);
         }
     }

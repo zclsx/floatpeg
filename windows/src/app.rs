@@ -6,6 +6,7 @@ use crate::browser::Browser;
 use crate::float::{self, Event};
 use crate::hidden::Hidden;
 use crate::picker::Choice;
+use crate::pinned::Pinned;
 use crate::shortcut::Slot;
 use crate::strings::{self, tr, tr_with, Language};
 use crate::surface;
@@ -14,7 +15,7 @@ use crate::tray::{self, Tray};
 use crate::view::Role;
 use crate::{config, log, picker};
 use menu::Menu;
-use video::VideoPin;
+pub use video::VideoPin;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -73,10 +74,8 @@ struct App {
     instance: HINSTANCE,
     tray: Tray,
     outline: HWND,
-    pin: Option<Pin>,
     browser: Browser,
-    awaited: Option<Target>,
-    video: Option<VideoPin>,
+    pinned: Pinned,
     turn: u32,
     stranded: Option<Hidden>,
     is_guarded: bool,
@@ -225,10 +224,8 @@ impl App {
             instance,
             tray: Tray::new(main),
             outline,
-            pin: None,
             browser: Browser::start(main, BROWSER),
-            awaited: None,
-            video: None,
+            pinned: Pinned::Nothing,
             turn: 0,
             stranded: None,
             is_guarded: false,
@@ -340,10 +337,10 @@ impl App {
                 Role::Settings => self.close_settings(),
             },
             Command::Activated { window, active, within } => self.activated(HWND(window as *mut _), active, within),
-            Command::Hold => match &self.pin {
-                Some(pin) if pin.is_alive() => pin.hold(),
-                Some(_) => self.unpin(Some(tr("error.windowClosed"))),
-                None => self.hold_video(),
+            Command::Hold => match &self.pinned {
+                Pinned::Window(pin) if pin.is_alive() => pin.hold(),
+                Pinned::Window(_) => self.unpin(Some(tr("error.windowClosed"))),
+                _ => self.hold_video(),
             },
             Command::Fly => self.fly(),
             Command::Rescue => self.rescue(),
@@ -359,7 +356,7 @@ impl App {
             }
             Command::TaskbarRestarted => {
                 let tip = self.tip();
-                self.tray.add(self.pinned().is_some(), &tip);
+                self.tray.add(self.pinned.target().is_some(), &tip);
             }
             Command::Quit => {
                 self.close_menu();
@@ -377,7 +374,7 @@ impl App {
 
     fn toggle(&mut self, target: Option<Target>) {
         self.message = None;
-        match (self.pinned(), target) {
+        match (self.pinned.target(), target) {
             (Some(pinned), Some(target)) if pinned.window == target.window => self.unpin(None),
             (Some(_), None) => self.unpin(None),
             (None, None) => self.fail(tr("error.noWindow")),
@@ -399,26 +396,25 @@ impl App {
                 let _ = ShowWindowAsync(target.window, SW_RESTORE);
             }
         }
-        self.close_video();
+        if !matches!(self.pinned, Pinned::Window(_)) {
+            self.release();
+        }
         match Pin::new(target, config::accent()) {
             Ok(pin) => {
-                if let Some(old) = self.pin.replace(pin) {
-                    old.release();
-                }
+                picker::surround(self.outline, target::bounds(pin.target.window), false);
+                self.release();
+                self.pinned = Pinned::Window(pin);
                 log::write("pin");
                 unsafe {
                     SetTimer(Some(self.main), HOLD_TIMER, 500, None);
                     SetTimer(Some(self.main), FLASH_TIMER, 600, None);
-                }
-                if let Some(pin) = &self.pin {
-                    picker::surround(self.outline, target::bounds(pin.target.window), false);
                 }
                 self.update_tray();
             }
             Err(error) => {
                 log::write(&format!("pin failed {error:?}"));
                 self.fail(tr(error.key()));
-                if self.pinned().is_none() {
+                if self.pinned.target().is_none() {
                     unsafe {
                         let _ = KillTimer(Some(self.main), HOLD_TIMER);
                     }
@@ -429,13 +425,10 @@ impl App {
     }
 
     fn unpin(&mut self, message: Option<String>) {
-        if self.pinned().is_none() {
-            return self.close_video();
+        if self.pinned.target().is_none() {
+            return self.release();
         }
-        self.close_video();
-        if let Some(pin) = self.pin.take() {
-            pin.release();
-        }
+        self.release();
         log::write(if message.is_some() { "unpin closed" } else { "unpin" });
         self.message = message;
         unsafe {
@@ -460,7 +453,7 @@ impl App {
     }
 
     fn conceal(&mut self) {
-        let Some(pin) = &self.pin else { return self.conceal_video() };
+        let Pinned::Window(pin) = &self.pinned else { return self.conceal_video() };
         let window = pin.target.window;
         unsafe {
             let order = if IsIconic(window).as_bool() {
@@ -475,23 +468,20 @@ impl App {
     }
 
     fn is_concealed(&self) -> bool {
-        match &self.pin {
-            Some(pin) => unsafe { IsIconic(pin.target.window) }.as_bool(),
-            None => self.video.as_ref().is_some_and(|video| video.is_concealed),
+        match &self.pinned {
+            Pinned::Window(pin) => unsafe { IsIconic(pin.target.window) }.as_bool(),
+            Pinned::Video(pin) => pin.is_concealed,
+            Pinned::Nothing | Pinned::Awaiting(_) => false,
         }
     }
 
-    fn pinned(&self) -> Option<&Target> {
-        self.pin.as_ref().map(|pin| &pin.target).or(self.video.as_ref().map(|video| &video.target))
-    }
-
     fn tip(&self) -> String {
-        if self.pinned().is_some() { tr("tray.pinned") } else { "FloatPeg".into() }
+        if self.pinned.target().is_some() { tr("tray.pinned") } else { "FloatPeg".into() }
     }
 
     fn update_tray(&mut self) {
         let tip = self.tip();
-        self.tray.update(self.pinned().is_some(), &tip);
+        self.tray.update(self.pinned.target().is_some(), &tip);
     }
 
     fn activated(&mut self, window: HWND, active: bool, within: bool) {
