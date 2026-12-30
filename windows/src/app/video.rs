@@ -2,7 +2,7 @@ use super::App;
 use crate::browser::{Answer, Ask, Video};
 use crate::controls::Control;
 use crate::flight::Flight;
-use crate::float::{self, Event, Mouse};
+use crate::float::{self, Event, Key, Mouse};
 use crate::hidden::Hidden;
 use crate::shape::{self, Area};
 use crate::stage::{Scene, Sight, Stage};
@@ -189,7 +189,7 @@ impl App {
                     float::listen_to_keys();
                 }
             }
-            Event::Key { key, scan, extended, up } => pin.key(key, scan, extended, up),
+            Event::Key(key, is_down) => pin.key(key, is_down),
         }
     }
 }
@@ -231,7 +231,7 @@ impl VideoPin {
         if kind == Mouse::Leave {
             return unsafe { PostMessageW(Some(self.target.window), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)) }.is_ok();
         }
-        let Some(crop) = self.stage.crop().filter(|_| self.stage.accepts_input(Instant::now())) else { return false };
+        let Some(crop) = self.stage.crop().filter(|_| kind == Mouse::Up || self.stage.accepts_input(Instant::now())) else { return false };
         let (float, window) = (target::frame(self.float), target::frame(self.target.window));
         let (left, top) = shape::point_in(crop, (float.w, float.h), x, y);
         let mut place = POINT { x: window.x + left, y: window.y + top };
@@ -248,14 +248,14 @@ impl VideoPin {
         }
     }
 
-    fn key(&self, key: u32, scan: u32, extended: bool, up: bool) {
-        if !self.stage.accepts_input(Instant::now()) {
+    fn key(&self, key: Key, is_down: bool) {
+        if is_down && !self.stage.accepts_input(Instant::now()) {
             return;
         }
-        let detail = 1 | (scan & 0xFF) << 16 | (extended as u32) << 24 | if up { 0xC000_0000 } else { 0 };
-        let message = if up { WM_KEYUP } else { WM_KEYDOWN };
+        let detail = 1 | (key.scan & 0xFF) << 16 | (key.extended as u32) << 24 | if is_down { 0 } else { 0xC000_0000 };
+        let message = if is_down { WM_KEYDOWN } else { WM_KEYUP };
         unsafe {
-            let _ = PostMessageW(Some(self.target.window), message, WPARAM(key as usize), LPARAM(detail as i32 as isize));
+            let _ = PostMessageW(Some(self.target.window), message, WPARAM(key.code as usize), LPARAM(detail as i32 as isize));
         }
     }
 }

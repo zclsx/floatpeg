@@ -26,12 +26,13 @@ struct Beat {
     video: (i32, i32, i32, i32),
     moves: i32,
     leaves: i32,
+    releases: i32,
 }
 
 impl Beat {
     fn parse(text: &str) -> Option<Beat> {
         let v: Vec<i32> = text.split(',').map(|part| part.parse().ok()).collect::<Option<_>>()?;
-        (v.len() == 13).then(|| Beat { ready: v[0], frames: v[1], clicks: v[3], keys: v[4], video: (v[7], v[8], v[9], v[10]), moves: v[11], leaves: v[12] })
+        (v.len() == 14).then(|| Beat { ready: v[0], frames: v[1], clicks: v[3], keys: v[4], video: (v[7], v[8], v[9], v[10]), moves: v[11], leaves: v[12], releases: v[13] })
     }
 }
 
@@ -149,12 +150,14 @@ fn takeoff(float: HWND, browser: HWND) -> Vec<(RECT, u8)> {
     steps
 }
 
+fn key(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) {
+    let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: flags, ..Default::default() } } };
+    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+}
+
 fn keys(keys: &[VIRTUAL_KEY]) {
-    let input = |key: &VIRTUAL_KEY, flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, dwFlags: flags, ..Default::default() } } };
-    let down = keys.iter().map(|key| input(key, KEYBD_EVENT_FLAGS(0)));
-    let up = keys.iter().rev().map(|key| input(key, KEYEVENTF_KEYUP));
-    let inputs: Vec<INPUT> = down.chain(up).collect();
-    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    keys.iter().for_each(|next| key(*next, KEYBD_EVENT_FLAGS(0)));
+    keys.iter().rev().for_each(|next| key(*next, KEYEVENTF_KEYUP));
 }
 
 fn mouse(flags: MOUSE_EVENT_FLAGS) {
@@ -329,6 +332,7 @@ fn a_browser_video_floats_and_comes_back() {
     assert_eq!(unsafe { GetForegroundWindow() }, other, "the browser takes the front");
     keys(&[VK_K]);
     wait("the key reaches the video", || read().keys == before.keys + 1);
+    wait("the key is released again", || read().releases == before.releases + 1);
     let before = read();
     for step in 0..10 {
         point(x + step * 4, y);
@@ -340,6 +344,14 @@ fn a_browser_video_floats_and_comes_back() {
     assert_eq!(after.leaves, before.leaves, "the video thinks the mouse left");
     point(5, 700);
     wait("the video sees the mouse leave", || read().leaves > after.leaves);
+    click(x, y);
+    pump(400);
+    let before = read();
+    key(VK_K, KEYBD_EVENT_FLAGS(0));
+    wait("the held key reaches the video", || read().keys > before.keys);
+    point(5, 700);
+    wait("a key held while leaving is released", || read().releases == before.releases + 1);
+    key(VK_K, KEYEVENTF_KEYUP);
     let before = read();
     keys(&[VK_K]);
     pump(400);

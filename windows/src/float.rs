@@ -35,9 +35,16 @@ pub enum Mouse {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Event {
     Mouse(Mouse, i32, i32),
-    Key { key: u32, scan: u32, extended: bool, up: bool },
+    Key(Key, bool),
     Control(Control),
     Placed,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Key {
+    pub code: u32,
+    pub scan: u32,
+    pub extended: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,6 +74,7 @@ struct State {
     is_shown: bool,
     press: Option<Press>,
     hook: Option<HHOOK>,
+    held: Vec<Key>,
 }
 
 thread_local! {
@@ -122,6 +130,7 @@ pub fn open(source: HWND, area: Area, crop: Area, instance: HINSTANCE) -> Result
                 is_shown: false,
                 press: None,
                 hook: None,
+                held: Vec::new(),
             })
         });
         Ok(float)
@@ -302,7 +311,27 @@ impl State {
                 let _ = UnhookWindowsHookEx(hook);
             }
         }
+        for key in self.held.drain(..) {
+            send(Event::Key(key, false));
+        }
         self.fade();
+    }
+
+    fn take_key(&mut self, key: Key, is_down: bool, with_modifier: bool) -> bool {
+        let place = self.held.iter().position(|held| held.code == key.code);
+        match (is_down, place) {
+            (true, Some(_)) => true,
+            (true, None) if with_modifier => false,
+            (true, None) => {
+                self.held.push(key);
+                true
+            }
+            (false, Some(index)) => {
+                self.held.remove(index);
+                true
+            }
+            (false, None) => false,
+        }
     }
 
     fn fade(&self) {
@@ -402,14 +431,14 @@ pub fn work_area(window: HWND) -> Area {
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let info = *(lparam.0 as *const KBDLLHOOKSTRUCT);
     let held = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|key| GetAsyncKeyState(key.0 as i32) < 0);
-    if code == HC_ACTION as i32 && !held && KEYS.iter().any(|key| key.0 as u32 == info.vkCode) {
-        send(Event::Key {
-            key: info.vkCode,
-            scan: info.scanCode,
-            extended: info.flags.0 & LLKHF_EXTENDED.0 != 0,
-            up: matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP),
-        });
-        return LRESULT(1);
+    if code == HC_ACTION as i32 && KEYS.iter().any(|key| key.0 as u32 == info.vkCode) {
+        let key = Key { code: info.vkCode, scan: info.scanCode, extended: info.flags.0 & LLKHF_EXTENDED.0 != 0 };
+        let is_down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let is_ours = with(|state| state.take_key(key, is_down, held)).unwrap_or(false);
+        if is_ours {
+            send(Event::Key(key, is_down));
+            return LRESULT(1);
+        }
     }
     CallNextHookEx(None, code, wparam, lparam)
 }
