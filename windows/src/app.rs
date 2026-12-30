@@ -32,6 +32,7 @@ const BROWSER: u32 = WM_APP + 4;
 const HOLD_TIMER: usize = 1;
 const FLASH_TIMER: usize = 2;
 const FLIGHT_TIMER: usize = 3;
+const RESCUE_TIMER: usize = 4;
 const DEBOUNCE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -60,6 +61,7 @@ pub enum Command {
     Activated { window: isize, active: bool, within: bool },
     Hold,
     Fly,
+    Rescue,
     EndFlash,
     Appearance,
     TaskbarRestarted,
@@ -75,6 +77,9 @@ struct App {
     browser: Browser,
     awaited: Option<Target>,
     video: Option<VideoPin>,
+    turn: u32,
+    stranded: Option<Hidden>,
+    is_guarded: bool,
     message: Option<String>,
     menu: Option<Menu>,
     menu_closed: Instant,
@@ -120,7 +125,6 @@ pub fn run() {
         surface::register(instance);
         picker::register(instance);
         float::register(instance);
-        Hidden::recover();
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
@@ -185,6 +189,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
         },
         WM_TIMER if wparam.0 == HOLD_TIMER => post(Command::Hold),
         WM_TIMER if wparam.0 == FLIGHT_TIMER => post(Command::Fly),
+        WM_TIMER if wparam.0 == RESCUE_TIMER => post(Command::Rescue),
         WM_TIMER if wparam.0 == FLASH_TIMER => post(Command::EndFlash),
         tray::CALLBACK => {
             if matches!(lparam.0 as u32 & 0xFFFF, NIN_SELECT | WM_CONTEXTMENU | NIN_KEYSELECT) {
@@ -197,7 +202,11 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             post(Command::Appearance);
             return DefWindowProcW(window, message, wparam, lparam);
         }
-        WM_ENDSESSION if wparam.0 != 0 => post(Command::Quit),
+        WM_ENDSESSION if wparam.0 != 0 => {
+            post(Command::Quit);
+            SendMessageW(window, WAKE, None, None);
+        }
+        WM_CLOSE => post(Command::Quit),
         WM_DESTROY => PostQuitMessage(0),
         _ if message == RESTARTED.with(Cell::get) => post(Command::TaskbarRestarted),
         _ => return DefWindowProcW(window, message, wparam, lparam),
@@ -220,6 +229,9 @@ impl App {
             browser: Browser::start(main, BROWSER),
             awaited: None,
             video: None,
+            turn: 0,
+            stranded: None,
+            is_guarded: false,
             message: None,
             menu: None,
             menu_closed: past,
@@ -233,6 +245,9 @@ impl App {
     }
 
     fn start(&mut self) {
+        if let Some(hidden) = Hidden::left_behind() {
+            self.give_back(hidden);
+        }
         self.tray.add(false, "FloatPeg");
         self.message = self.register_hotkeys();
         log::write(&format!("launched {} hotkeys={}", env!("CARGO_PKG_VERSION"), self.message.is_none()));
@@ -277,7 +292,10 @@ impl App {
                 self.scan_videos(false);
             }
             Command::Browser => self.hear_browser(),
-            Command::Front => self.front_changed(),
+            Command::Front => {
+                float::stop_keys();
+                self.front_changed();
+            }
             Command::Video(event) => self.video_event(event),
             Command::ToggleMenu => self.toggle_menu(),
             Command::Expand => self.expand(),
@@ -310,6 +328,7 @@ impl App {
                 self.close_dropdown();
                 config::set_language(language);
                 strings::use_language(language);
+                float::translate();
                 self.message = None;
                 self.warning = None;
                 self.update_tray();
@@ -327,6 +346,7 @@ impl App {
                 None => self.hold_video(),
             },
             Command::Fly => self.fly(),
+            Command::Rescue => self.rescue(),
             Command::EndFlash => unsafe {
                 let _ = KillTimer(Some(self.main), FLASH_TIMER);
                 if self.shield.is_none() {
@@ -398,6 +418,12 @@ impl App {
             Err(error) => {
                 log::write(&format!("pin failed {error:?}"));
                 self.fail(tr(error.key()));
+                if self.pinned().is_none() {
+                    unsafe {
+                        let _ = KillTimer(Some(self.main), HOLD_TIMER);
+                    }
+                }
+                self.update_tray();
             }
         }
     }

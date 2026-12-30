@@ -59,6 +59,7 @@ struct Press {
     grab: Grab,
     cursor: POINT,
     area: Area,
+    last: (i32, i32),
 }
 
 struct State {
@@ -154,7 +155,6 @@ pub fn show(crop: Option<Area>) {
         if state.is_shown && state.crop == crop {
             return;
         }
-        state.is_shown = true;
         state.crop = crop;
         if let Some(crop) = crop {
             if (crop.w, crop.h) != (state.shape.w, state.shape.h) {
@@ -163,7 +163,7 @@ pub fn show(crop: Option<Area>) {
                 state.place(Area { h: shape::height_for(area.w, crop), ..area });
             }
         }
-        state.draw_picture();
+        state.is_shown = state.draw_picture();
         state.place_tips();
         unsafe {
             let _ = SetWindowPos(state.float, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -174,11 +174,15 @@ pub fn show(crop: Option<Area>) {
 
 pub fn fly(area: Area) -> bool {
     with(|state| {
-        let is_free = state.press.is_none();
-        if is_free {
+        let is_taken = matches!(state.press, Some(Press { grab: Grab::Resize | Grab::Picture { moved: true }, .. }));
+        if !is_taken {
+            let area = Area { h: shape::height_for(area.w, state.shape), ..area };
             state.place(area);
+            if let Some(press) = &mut state.press {
+                (press.area, press.cursor) = (area, cursor());
+            }
         }
-        is_free
+        !is_taken
     })
     .unwrap_or(false)
 }
@@ -186,7 +190,6 @@ pub fn fly(area: Area) -> bool {
 pub fn hide() {
     with(|state| {
         state.leave();
-        state.press = None;
         state.opacity = 0;
         state.is_shown = false;
         unsafe {
@@ -203,6 +206,18 @@ pub fn listen_to_keys() {
             state.hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) }.ok();
         }
     });
+}
+
+pub fn stop_keys() {
+    with(|state| state.quiet().into_iter().for_each(send));
+}
+
+pub fn settle() -> Vec<Event> {
+    with(State::release).unwrap_or_default()
+}
+
+pub fn translate() {
+    with(|state| state.tips.as_ref().map(Tips::translate));
 }
 
 fn with<T>(action: impl FnOnce(&mut State) -> T) -> Option<T> {
@@ -252,7 +267,7 @@ impl State {
         }
     }
 
-    fn draw_picture(&self) {
+    fn draw_picture(&self) -> bool {
         let area = target::frame(self.float);
         let crop = self.crop.unwrap_or_default();
         let properties = DWM_THUMBNAIL_PROPERTIES {
@@ -263,9 +278,7 @@ impl State {
             fVisible: self.crop.is_some().into(),
             fSourceClientAreaOnly: false.into(),
         };
-        unsafe {
-            let _ = DwmUpdateThumbnailProperties(self.thumbnail, &properties);
-        }
+        unsafe { DwmUpdateThumbnailProperties(self.thumbnail, &properties) }.is_ok()
     }
 
     fn draw_controls(&self) {
@@ -301,27 +314,37 @@ impl State {
     }
 
     fn leave(&mut self) {
+        self.release().into_iter().for_each(send);
+        self.fade();
+    }
+
+    fn release(&mut self) -> Vec<Event> {
+        let mut events = self.quiet();
+        if let Some(Press { grab: Grab::Player, last: (x, y), .. }) = self.press.take() {
+            events.push(Event::Mouse(Mouse::Up, x, y));
+        }
         if self.inside {
-            send(Event::Mouse(Mouse::Leave, 0, 0));
+            events.push(Event::Mouse(Mouse::Leave, 0, 0));
         }
         self.inside = false;
         self.hovered = None;
+        events
+    }
+
+    fn quiet(&mut self) -> Vec<Event> {
         if let Some(hook) = self.hook.take() {
             unsafe {
                 let _ = UnhookWindowsHookEx(hook);
             }
         }
-        for key in self.held.drain(..) {
-            send(Event::Key(key, false));
-        }
-        self.fade();
+        self.held.drain(..).map(|key| Event::Key(key, false)).collect()
     }
 
     fn take_key(&mut self, key: Key, is_down: bool, with_modifier: bool) -> bool {
         let place = self.held.iter().position(|held| held.code == key.code);
         match (is_down, place) {
             (true, Some(_)) => true,
-            (true, None) if with_modifier => false,
+            (true, None) if with_modifier || !self.is_shown || self.crop.is_none() => false,
             (true, None) => {
                 self.held.push(key);
                 true
@@ -360,7 +383,7 @@ impl State {
             None if shape::part(y, area.h) == Part::Player => Grab::Player,
             None => Grab::Picture { moved: false },
         };
-        self.press = Some(Press { grab, cursor: cursor(), area });
+        self.press = Some(Press { grab, cursor: cursor(), area, last: (x, y) });
         unsafe {
             SetCapture(self.float);
         }
@@ -376,11 +399,14 @@ impl State {
         let by = (now.x - press.cursor.x, now.y - press.cursor.y);
         let area = press.area;
         match &mut press.grab {
-            Grab::Player => send(Event::Mouse(Mouse::Drag, x, y)),
+            Grab::Player => {
+                press.last = (x, y);
+                send(Event::Mouse(Mouse::Drag, x, y));
+            }
             Grab::Control(_) => self.hover(x, y),
             Grab::Resize => {
                 let smallest = (shape::SMALLEST_WIDTH as f32 * self.scale()) as i32;
-                let next = shape::resized(area, by, self.shape, smallest, work_area(self.float).w);
+                let next = shape::resized(area, by, self.shape, smallest, shape::widest(self.shape, work_area(self.float)));
                 self.place(next);
             }
             Grab::Picture { moved } => {
@@ -429,9 +455,12 @@ pub fn work_area(window: HWND) -> Area {
 }
 
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code != HC_ACTION as i32 {
+        return CallNextHookEx(None, code, wparam, lparam);
+    }
     let info = *(lparam.0 as *const KBDLLHOOKSTRUCT);
     let held = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|key| GetAsyncKeyState(key.0 as i32) < 0);
-    if code == HC_ACTION as i32 && KEYS.iter().any(|key| key.0 as u32 == info.vkCode) {
+    if KEYS.iter().any(|key| key.0 as u32 == info.vkCode) {
         let key = Key { code: info.vkCode, scan: info.scanCode, extended: info.flags.0 & LLKHF_EXTENDED.0 != 0 };
         let is_down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let is_ours = with(|state| state.take_key(key, is_down, held)).unwrap_or(false);
@@ -470,8 +499,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
         }
         WM_CAPTURECHANGED => {
             with(|state| {
-                if matches!(state.press.take(), Some(Press { grab: Grab::Player, .. })) {
-                    send(Event::Mouse(Mouse::Up, x, y));
+                if state.press.is_some() {
+                    state.leave();
                 }
             });
         }

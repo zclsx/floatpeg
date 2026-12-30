@@ -8,7 +8,7 @@ use crate::shape::{self, Area};
 use crate::stage::{Scene, Sight, Stage};
 use crate::strings::tr;
 use crate::target::{self, Target};
-use crate::{config, log, picker};
+use crate::{config, guard, log, picker};
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -27,6 +27,8 @@ pub(super) struct VideoPin {
     takeoff: Option<Area>,
     flight: Option<Flight>,
     pub(super) is_concealed: bool,
+    held: Option<LPARAM>,
+    keys: Vec<u32>,
 }
 
 impl App {
@@ -39,14 +41,15 @@ impl App {
         self.unpin(None);
         self.message = None;
         self.awaited = Target::at(HWND(video.window as *mut _));
-        self.browser.ask(Ask::Follow(video.id));
+        self.browser.ask(Ask::Follow(video.id, self.turn));
     }
 
     pub(super) fn hear_browser(&mut self) {
         while let Ok(answer) = self.browser.answers.try_recv() {
             match answer {
                 Answer::Videos(videos) => picker::offer(videos),
-                Answer::Sight(sight, asked) => match (self.awaited.take(), sight) {
+                Answer::Sight(turn, ..) if turn != self.turn => {}
+                Answer::Sight(_, sight, asked) => match (self.awaited.take(), sight) {
                     (Some(target), Sight::Shown { video, window }) => self.open_float(target, video, window, asked),
                     (Some(target), Sight::Unsure) => self.awaited = Some(target),
                     (Some(_), _) => {
@@ -79,6 +82,7 @@ impl App {
             }
         }
         log::write("video");
+        self.is_guarded = self.is_guarded || guard::start();
         self.video = Some(VideoPin {
             target,
             stage: Stage::new(video, window, asked),
@@ -87,6 +91,8 @@ impl App {
             takeoff: Some(video),
             flight: None,
             is_concealed: false,
+            held: None,
+            keys: Vec::new(),
         });
         unsafe {
             SetTimer(Some(self.main), super::HOLD_TIMER, 500, None);
@@ -113,13 +119,38 @@ impl App {
         if pin.hidden.is_some() && !target::is_topmost(pin.float) {
             let _ = target::set_topmost(pin.float, true);
         }
+        self.stage_video();
+    }
+
+    pub(super) fn give_back(&mut self, hidden: Hidden) {
+        if hidden.restore() {
+            return;
+        }
+        log::write("the browser is not back yet");
+        self.stranded = Some(hidden);
+        unsafe {
+            SetTimer(Some(self.main), super::RESCUE_TIMER, 500, None);
+        }
+    }
+
+    pub(super) fn rescue(&mut self) {
+        if self.stranded.as_ref().is_some_and(|hidden| !hidden.restore()) {
+            return;
+        }
+        self.stranded = None;
+        unsafe {
+            let _ = KillTimer(Some(self.main), super::RESCUE_TIMER);
+        }
     }
 
     fn stage_video(&mut self) {
         let Some(pin) = &mut self.video else { return };
-        match pin.stage.scene() {
+        match pin.stage.scene(Instant::now()) {
             Scene::Float(crop) => {
                 if pin.hidden.is_none() {
+                    if self.stranded.is_some() {
+                        return;
+                    }
                     pin.hidden = Hidden::new(pin.target.window);
                     if pin.hidden.is_none() {
                         return self.unpin(Some(tr("error.elevated")));
@@ -137,7 +168,7 @@ impl App {
                 pin.stop_flight(self.main);
                 float::hide();
                 if let Some(hidden) = pin.hidden.take() {
-                    hidden.restore();
+                    self.give_back(hidden);
                 }
             }
         }
@@ -163,25 +194,25 @@ impl App {
 
     pub(super) fn close_video(&mut self) {
         self.awaited = None;
+        self.turn += 1;
+        self.browser.ask(Ask::Rest);
+        for event in float::settle() {
+            self.video_event(event);
+        }
         let Some(mut pin) = self.video.take() else { return };
         pin.stop_flight(self.main);
-        self.browser.ask(Ask::Rest);
         float::close();
         if let Some(hidden) = pin.hidden {
-            hidden.restore();
+            self.give_back(hidden);
         }
     }
 
     pub(super) fn video_event(&mut self, event: Event) {
-        let Some(pin) = &self.video else { return };
+        let Some(pin) = &mut self.video else { return };
         match event {
-            Event::Control(Control::Return) => {
-                let window = pin.target.window;
-                self.unpin(None);
-                unsafe {
-                    let _ = SetForegroundWindow(window);
-                }
-            }
+            Event::Control(Control::Return) => unsafe {
+                let _ = SetForegroundWindow(pin.target.window);
+            },
             Event::Control(_) => self.unpin(None),
             Event::Placed => config::set_float_area(target::frame(pin.float)),
             Event::Mouse(kind, x, y) => {
@@ -199,13 +230,10 @@ impl VideoPin {
         let to = target::frame(self.float);
         let from = self.takeoff.take().filter(|_| !self.is_concealed).unwrap_or(to);
         self.flight = Some(Flight::new(from, to, Instant::now()));
-        if !config::uses_animation() {
+        if !config::uses_animation() || unsafe { SetTimer(Some(main), super::FLIGHT_TIMER, 10, None) } == 0 {
             return self.land(main);
         }
         float::fly(from);
-        unsafe {
-            SetTimer(Some(main), super::FLIGHT_TIMER, 10, None);
-        }
     }
 
     fn stop_flight(&mut self, main: HWND) -> bool {
@@ -227,30 +255,43 @@ impl VideoPin {
         }
     }
 
-    fn mouse(&self, kind: Mouse, x: i32, y: i32) -> bool {
-        if kind == Mouse::Leave {
-            return unsafe { PostMessageW(Some(self.target.window), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)) }.is_ok();
+    fn mouse(&mut self, kind: Mouse, x: i32, y: i32) -> bool {
+        let place = self.place_in_browser(x, y);
+        let (message, buttons, place) = match kind {
+            Mouse::Leave => (WM_MOUSELEAVE, MODIFIERKEYS_FLAGS(0), Some(LPARAM(0))),
+            Mouse::Move => (WM_MOUSEMOVE, UNTRACKED, place),
+            Mouse::Drag => (WM_MOUSEMOVE, MK_LBUTTON, self.held.and(place)),
+            Mouse::Down => (WM_LBUTTONDOWN, MK_LBUTTON, place),
+            Mouse::Up => (WM_LBUTTONUP, MODIFIERKEYS_FLAGS(0), self.held.map(|held| place.unwrap_or(held))),
+        };
+        let Some(place) = place else { return false };
+        let is_sent = unsafe { PostMessageW(Some(self.target.window), message, WPARAM(buttons.0 as usize), place) }.is_ok();
+        match kind {
+            Mouse::Down | Mouse::Drag if is_sent => self.held = Some(place),
+            Mouse::Up => self.held = None,
+            _ => {}
         }
-        let Some(crop) = self.stage.crop().filter(|_| kind == Mouse::Up || self.stage.accepts_input(Instant::now())) else { return false };
+        is_sent
+    }
+
+    fn place_in_browser(&self, x: i32, y: i32) -> Option<LPARAM> {
+        let crop = self.stage.crop().filter(|_| self.stage.accepts_input(Instant::now()))?;
         let (float, window) = (target::frame(self.float), target::frame(self.target.window));
         let (left, top) = shape::point_in(crop, (float.w, float.h), x, y);
         let mut place = POINT { x: window.x + left, y: window.y + top };
-        let (message, buttons) = match kind {
-            Mouse::Move | Mouse::Leave => (WM_MOUSEMOVE, UNTRACKED),
-            Mouse::Drag => (WM_MOUSEMOVE, MK_LBUTTON),
-            Mouse::Down => (WM_LBUTTONDOWN, MK_LBUTTON),
-            Mouse::Up => (WM_LBUTTONUP, MODIFIERKEYS_FLAGS(0)),
-        };
-        unsafe {
-            let _ = ScreenToClient(self.target.window, &mut place);
-            let at = (place.y as u16 as isize) << 16 | place.x as u16 as isize;
-            PostMessageW(Some(self.target.window), message, WPARAM(buttons.0 as usize), LPARAM(at)).is_ok()
-        }
+        unsafe { ScreenToClient(self.target.window, &mut place) }.as_bool().then_some(LPARAM((place.y as u16 as isize) << 16 | place.x as u16 as isize))
     }
 
-    fn key(&self, key: Key, is_down: bool) {
-        if is_down && !self.stage.accepts_input(Instant::now()) {
-            return;
+    fn key(&mut self, key: Key, is_down: bool) {
+        let place = self.keys.iter().position(|held| *held == key.code);
+        match (is_down, place) {
+            (true, _) if !self.stage.accepts_input(Instant::now()) => return,
+            (true, None) => self.keys.push(key.code),
+            (true, Some(_)) => {}
+            (false, Some(place)) => {
+                self.keys.remove(place);
+            }
+            (false, None) => return,
         }
         let detail = 1 | (key.scan & 0xFF) << 16 | (key.extended as u32) << 24 | if is_down { 0 } else { 0xC000_0000 };
         let message = if is_down { WM_KEYDOWN } else { WM_KEYUP };
@@ -263,10 +304,11 @@ impl VideoPin {
 fn place(window: HWND, crop: Area) -> Area {
     let work = float::work_area(window);
     let screens = target::screens();
-    if let Some(area) = config::float_area().and_then(|saved| shape::restored(saved, crop, &screens)) {
+    let scale = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;
+    let smallest = (shape::SMALLEST_WIDTH as f32 * scale) as i32;
+    if let Some(area) = config::float_area().and_then(|saved| shape::restored(Area { w: saved.w.max(smallest), ..saved }, crop, &screens)) {
         return area;
     }
-    let scale = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;
     let (width, margin) = ((480.0 * scale) as i32, (24.0 * scale) as i32);
     let height = shape::height_for(width, crop);
     let wanted = Area::new(work.x + work.w - width - margin, work.y + work.h - height - margin, width, height);

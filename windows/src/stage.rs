@@ -1,7 +1,7 @@
 use crate::shape::{self, Area};
 use std::time::{Duration, Instant};
 
-const PATIENCE: Duration = Duration::from_secs(1);
+const PATIENCE: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sight {
@@ -48,12 +48,13 @@ impl Stage {
         self.settle();
     }
 
-    pub fn scene(&self) -> Scene {
-        if self.floats { Scene::Float(self.crop()) } else { Scene::Page }
+    pub fn scene(&self, now: Instant) -> Scene {
+        let is_fresh = now.duration_since(self.seen) < PATIENCE;
+        if self.floats { Scene::Float(self.crop().filter(|_| is_fresh)) } else { Scene::Page }
     }
 
     pub fn accepts_input(&self, now: Instant) -> bool {
-        self.floats && self.crop().is_some() && now.duration_since(self.seen) < PATIENCE
+        matches!(self.scene(now), Scene::Float(Some(_)))
     }
 
     pub fn crop(&self) -> Option<Area> {
@@ -129,21 +130,22 @@ mod tests {
 
         fn check(&self, path: &[Step]) {
             if self.front {
-                assert_eq!(self.stage.scene(), Scene::Page, "{path:?}");
+                assert_eq!(self.stage.scene(self.now), Scene::Page, "{path:?}");
                 assert!(!self.stage.accepts_input(self.now), "{path:?}");
             }
-            if let (Scene::Float(Some(crop)), true) = (self.stage.scene(), self.noticed) {
+            if let (Scene::Float(Some(crop)), true) = (self.stage.scene(self.now), self.noticed) {
                 assert_eq!(self.real, SHOWN, "another page is shown {path:?}");
                 assert_eq!(crop, Area::new(40, 140, 640, 360));
             }
             let mut later = self.now;
             later += PATIENCE;
+            assert!(!matches!(self.stage.scene(later), Scene::Float(Some(_))), "an unchecked page is shown {path:?}");
             assert!(!self.stage.accepts_input(later), "input is sent while the browser does not answer {path:?}");
             let mut back = *self;
             for step in [Step::Turn(SHOWN), Step::Front(false), Step::Ask, Step::Answer] {
                 back = back.after(step).unwrap();
             }
-            assert!(matches!(back.stage.scene(), Scene::Float(Some(_))) && back.stage.accepts_input(back.now), "the float never comes back {path:?}");
+            assert!(matches!(back.stage.scene(back.now), Scene::Float(Some(_))) && back.stage.accepts_input(back.now), "the float never comes back {path:?}");
         }
 
         fn walk(self, depth: usize, path: &mut Vec<Step>) {
@@ -175,7 +177,7 @@ mod tests {
         stage.front(true, now);
         stage.see(Sight::Elsewhere, now);
         stage.front(false, now);
-        assert_eq!(stage.scene(), Scene::Page);
+        assert_eq!(stage.scene(now), Scene::Page);
     }
 
     #[test]
@@ -183,6 +185,6 @@ mod tests {
         let now = Instant::now();
         let mut stage = Stage::new(VIDEO, WINDOW, now);
         stage.see(Sight::Elsewhere, now);
-        assert_eq!(stage.scene(), Scene::Float(None));
+        assert_eq!(stage.scene(now), Scene::Float(None));
     }
 }

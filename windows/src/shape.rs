@@ -81,6 +81,11 @@ pub fn resized(float: Area, by: (i32, i32), crop: Area, smallest: i32, largest: 
     Area { w: width, h: height_for(width, crop), ..float }
 }
 
+pub fn widest(crop: Area, screen: Area) -> i32 {
+    let tallest = (screen.h as f64 * crop.w as f64 / crop.h.max(1) as f64).floor() as i32;
+    screen.w.min(tallest)
+}
+
 pub fn restored(saved: Area, crop: Area, screens: &[Area]) -> Option<Area> {
     let screen = screens
         .iter()
@@ -92,8 +97,7 @@ pub fn restored(saved: Area, crop: Area, screens: &[Area]) -> Option<Area> {
             let (across, down) = screen.shared(saved);
             across as i64 * down as i64
         })?;
-    let tallest = (screen.h as f64 * crop.w as f64 / crop.h.max(1) as f64).floor() as i32;
-    let width = saved.w.min(screen.w).min(tallest).max(1);
+    let width = saved.w.min(widest(crop, *screen)).max(1);
     let height = height_for(width, crop).min(screen.h);
     let place = |value: i32, start: i32, length: i32, size: i32| value.clamp(start, (start + length - size).max(start));
     Some(Area::new(place(saved.x, screen.x, screen.w, width), place(saved.y, screen.y, screen.h, height), width, height))

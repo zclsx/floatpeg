@@ -15,6 +15,7 @@ const PACE: Duration = Duration::from_millis(120);
 const GONE: HRESULT = HRESULT(0x80040201u32 as i32);
 const PAGE: &str = "RootWebArea";
 const DEEPEST: usize = 200;
+const KEPT: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Video {
@@ -26,13 +27,13 @@ pub struct Video {
 
 pub enum Ask {
     Scan(Vec<isize>),
-    Follow(usize),
+    Follow(usize, u32),
     Rest,
 }
 
 pub enum Answer {
     Videos(Vec<Video>),
-    Sight(Sight, Instant),
+    Sight(u32, Sight, Instant),
 }
 
 pub struct Browser {
@@ -70,7 +71,8 @@ impl Browser {
 fn work(reader: Reader, inbox: Receiver<Ask>, send: impl Fn(Answer)) {
     let mut windows: Vec<isize> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
-    let mut followed: Option<Followed> = None;
+    let mut followed: Option<(u32, Followed)> = None;
+    let mut count = 0;
     loop {
         let ask = if windows.is_empty() && followed.is_none() {
             inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
@@ -84,10 +86,11 @@ fn work(reader: Reader, inbox: Receiver<Ask>, send: impl Fn(Answer)) {
                     found.clear();
                 }
             }
-            Ok(Ask::Follow(id)) => {
-                followed = found.get(id).and_then(|found| reader.follow(found).ok());
+            Ok(Ask::Follow(id, turn)) => {
+                let chosen = found.iter().find(|found| found.id == id);
+                followed = chosen.and_then(|found| Some((turn, reader.follow(found).ok()?)));
                 if followed.is_none() {
-                    send(Answer::Sight(Sight::Lost, Instant::now()));
+                    send(Answer::Sight(turn, Sight::Lost, Instant::now()));
                 }
             }
             Ok(Ask::Rest) => followed = None,
@@ -98,20 +101,23 @@ fn work(reader: Reader, inbox: Receiver<Ask>, send: impl Fn(Answer)) {
             let mut videos = Vec::new();
             for window in &windows {
                 for next in reader.scan(*window).unwrap_or_default() {
-                    videos.push(Video { id: found.len(), window: next.window, video: next.video, player: next.player });
-                    found.push(next);
+                    videos.push(Video { id: count, window: next.window, video: next.video, player: next.player });
+                    found.push(Found { id: count, ..next });
+                    count += 1;
                 }
             }
+            found.drain(..found.len().saturating_sub(KEPT.max(videos.len())));
             send(Answer::Videos(videos));
         }
-        if let Some(current) = followed.as_mut() {
+        if let Some((turn, current)) = followed.as_mut() {
             let asked = Instant::now();
-            send(Answer::Sight(reader.look(current), asked));
+            send(Answer::Sight(*turn, reader.look(current), asked));
         }
     }
 }
 
 struct Found {
+    id: usize,
     window: isize,
     element: IUIAutomationElement,
     video: Area,
@@ -170,7 +176,7 @@ impl Reader {
                 .iter()
                 .filter_map(|(_, video)| {
                     let outer = elements.iter().filter(|(_, area)| shape::is_player(*area, *video)).max_by_key(|(_, area)| area.size())?;
-                    Some(Found { window, element: outer.0.clone(), video: *video, player: outer.1 })
+                    Some(Found { id: 0, window, element: outer.0.clone(), video: *video, player: outer.1 })
                 })
                 .collect())
         }
@@ -241,7 +247,8 @@ impl Reader {
             .iter()
             .filter(|found| near(found.player.w, followed.player.w) && near(found.player.h, followed.player.h))
             .filter_map(|found| self.follow(found).ok())
-            .find(|next| !next.address.is_empty() && next.address == followed.address)
+            .filter(|next| !next.address.is_empty() && next.address == followed.address)
+            .min_by_key(|next| (next.player.x - followed.player.x).abs() + (next.player.y - followed.player.y).abs())
     }
 
     fn is_in(&self, page: &IUIAutomationElement, window: isize) -> Result<bool> {

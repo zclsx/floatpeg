@@ -7,6 +7,7 @@ mod config;
 mod controls;
 mod flight;
 mod float;
+mod guard;
 mod hidden;
 mod layer;
 mod log;
@@ -25,7 +26,10 @@ mod tray;
 mod view;
 
 fn main() {
-    app::run();
+    match guard::asked() {
+        Some(process) => guard::watch(process),
+        None => app::run(),
+    }
 }
 
 pub fn wide_to_string(buffer: &[u16]) -> String {

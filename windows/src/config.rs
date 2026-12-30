@@ -46,17 +46,18 @@ pub fn set_float_area(area: Area) {
     set_text(ROOT, w!("FloatArea"), &format!("{} {} {} {}", area.x, area.y, area.w, area.h));
 }
 
-pub fn hidden() -> Option<(isize, u32, bool)> {
-    let [window, process, was_topmost] = numbers(&text(ROOT, w!("HiddenWindow"))?)?;
-    Some((window as isize, process as u32, was_topmost != 0))
+pub fn hidden() -> Option<(isize, u32, bool, u32)> {
+    let [window, process, was_topmost, added] = numbers(&text(ROOT, w!("HiddenWindow"))?)?;
+    Some((window as isize, process as u32, was_topmost != 0, added as u32))
 }
 
-pub fn remember_hidden(window: Option<(isize, u32, bool)>) {
-    match window {
-        Some((window, process, was_topmost)) => set_text(ROOT, w!("HiddenWindow"), &format!("{window} {process} {}", was_topmost as u8)),
-        None => unsafe {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("HiddenWindow"));
-        },
+pub fn remember_hidden((window, process, was_topmost, added): (isize, u32, bool, u32)) -> bool {
+    set_text(ROOT, w!("HiddenWindow"), &format!("{window} {process} {} {added}", was_topmost as u8))
+}
+
+pub fn forget_hidden() {
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ROOT, w!("HiddenWindow"));
     }
 }
 
@@ -141,10 +142,8 @@ fn text(key: PCWSTR, name: PCWSTR) -> Option<String> {
     }
 }
 
-fn set_text(key: PCWSTR, name: PCWSTR, value: &str) {
+fn set_text(key: PCWSTR, name: PCWSTR, value: &str) -> bool {
     let value = HSTRING::from(value);
     let size = (value.len() as u32 + 1) * 2;
-    unsafe {
-        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(value.as_ptr().cast()), size);
-    }
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(value.as_ptr().cast()), size) }.is_ok()
 }

@@ -284,6 +284,7 @@ fn a_browser_video_floats_and_comes_back() {
     say(&format!("browser={window:?}"));
     let style = WS_POPUP | WS_VISIBLE;
     let other = unsafe { CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Other"), style, 700, 20, 300, 200, None, None, None, None) }.unwrap();
+    let second = unsafe { CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Second"), style, 760, 240, 200, 100, None, None, None, None) }.unwrap();
     let mut app = start();
     focus(other);
 
@@ -356,6 +357,17 @@ fn a_browser_video_floats_and_comes_back() {
     keys(&[VK_K]);
     pump(400);
     assert_eq!(read().keys, before.keys, "keys reach the video after the mouse left");
+    click(x, y);
+    pump(400);
+    focus(second);
+    pump(300);
+    let before = read();
+    keys(&[VK_K]);
+    pump(400);
+    assert_eq!(read().keys, before.keys, "keys are kept from the program in front");
+    focus(other);
+    point(5, 700);
+    pump(300);
     let hide = [VK_CONTROL, VK_MENU, VK_H];
     keys(&hide);
     wait("the shortcut hides the float", || !is_visible(w!("FloatPeg.Float")));
@@ -414,20 +426,41 @@ fn a_browser_video_floats_and_comes_back() {
     save("again");
 
     let area = bounds(find(w!("FloatPeg.Float")).unwrap());
+    click(area.left + 66, area.top + 25);
+    wait("the button leads back to the browser", || !is_hidden(window) && !is_visible(w!("FloatPeg.Float")) && unsafe { GetForegroundWindow() } == window);
+    focus(other);
+    wait("the video floats after a visit", || is_visible(w!("FloatPeg.Float")) && is_hidden(window));
+    wait("the page fades again", || opacity(window) == 1);
+    let area = bounds(find(w!("FloatPeg.Float")).unwrap());
     click(area.left + 28, area.top + 25);
     wait("unpinning brings the browser back", || find(w!("FloatPeg.Float")).is_none() && !is_hidden(window));
     let after = bounds(window);
     assert_eq!((after.left, after.top, after.right, after.bottom), (home.left, home.top, home.right, home.bottom));
     save("unpinned");
 
-    focus(window);
-    keys(&[VK_CONTROL, VK_MENU, VK_P]);
-    wait("picking starts again", || is_visible(w!("FloatPeg.Shield")));
-    point(spot.0, spot.1);
-    pump(1500);
-    click(spot.0, spot.1);
-    wait("the video floats a second time", || is_visible(w!("FloatPeg.Float")) && is_hidden(window));
+    let pick_again = || {
+        focus(window);
+        keys(&[VK_CONTROL, VK_MENU, VK_P]);
+        wait("picking starts again", || is_visible(w!("FloatPeg.Shield")));
+        point(spot.0, spot.1);
+        pump(1500);
+        click(spot.0, spot.1);
+        wait("the video floats once more", || is_visible(w!("FloatPeg.Float")) && is_hidden(window));
+    };
+    pick_again();
+    let float = find(w!("FloatPeg.Float")).unwrap();
+    let start_of_flight = bounds(float);
+    click((start_of_flight.left + start_of_flight.right) / 2, (start_of_flight.top + start_of_flight.bottom) / 2);
+    wait("a click does not stop the flight", || {
+        let landed = bounds(float);
+        opacity(window) == 1 && (landed.left, landed.top, landed.right, landed.bottom) == (area.left, area.top, area.right, area.bottom)
+    });
     assert!(app.0.try_wait().unwrap().is_none(), "the app crashed");
+    app.0.kill().unwrap();
+    wait("a crash brings the browser back", || !is_hidden(window) && opacity(window) == 255);
+    drop(app);
+    let app = start();
+    pick_again();
     drop(app);
     assert!(is_hidden(window));
     let app = start();

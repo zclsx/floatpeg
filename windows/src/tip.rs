@@ -20,12 +20,20 @@ impl Tips {
             CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, style, 0, 0, 0, 0, Some(owner), None, Some(instance), None).ok()?
         };
         let tips = Tips { window, owner };
+        tips.write(TTM_ADDTOOLW);
+        Some(tips)
+    }
+
+    pub fn translate(&self) {
+        self.write(TTM_UPDATETIPTEXTW);
+    }
+
+    fn write(&self, message: u32) {
         for control in Control::ALL {
             let mut text = HSTRING::from(tr(label(control))).to_vec();
             text.push(0);
-            tips.send(TTM_ADDTOOLW, control, RECT::default(), PWSTR(text.as_mut_ptr()));
+            self.send(message, control, RECT::default(), PWSTR(text.as_mut_ptr()));
         }
-        Some(tips)
     }
 
     pub fn place(&self, controls: &Controls, scale: f32) {
